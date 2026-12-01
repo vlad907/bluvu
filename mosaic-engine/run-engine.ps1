@@ -51,7 +51,31 @@ if (-not (NetworkReady)) {
     Note $(if (NetworkReady) { "network up" } else { "network still not up after 2 minutes; starting anyway" })
 }
 
+# While update.ps1 is running (it rebuilds the engine) nothing is started. Task Scheduler starts
+# this watchdog again a minute after the update stops it, and it then launched the engine in the
+# middle of the rebuild, over and over, until the build was done.
+function Updating {
+    try {
+        return [bool](Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction Stop |
+                      Where-Object { $_.CommandLine -like "*update.ps1*" })
+    } catch { return $false }
+}
+$waitingForUpdate = $false
+$waitingSince = Get-Date
+
 while ($true) {
+    # At most 30 minutes: an update that hangs must not keep the wall dark.
+    if ((Updating) -and (-not $waitingForUpdate -or ((Get-Date) - $waitingSince).TotalMinutes -lt 30)) {
+        if (-not $waitingForUpdate) {
+            Note "an update is running (update.ps1); the engine starts when it is done"
+            $waitingSince = Get-Date
+        }
+        $waitingForUpdate = $true
+        Start-Sleep -Seconds 3
+        continue
+    }
+    if ($waitingForUpdate -and (Updating)) { Note "the update is still running after 30 minutes; starting the engine anyway" }
+    $waitingForUpdate = $false
     if (-not (Test-Path $Exe)) {
         Note "engine not built yet ($Exe); checking again in 30 s"
         Start-Sleep -Seconds 30
@@ -76,21 +100,25 @@ while ($true) {
         -RedirectStandardError $Log -RedirectStandardOutput "$Log.out" -PassThru
     $null = $proc.Handle  # keeps ExitCode readable after the process exits
     $misses = 0
+    $giveUp = $false
     Start-Sleep -Seconds 5
-    while (-not $proc.HasExited) {
+    while (-not $proc.HasExited -and -not $giveUp) {
         try {
             Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$Port/api/health" | Out-Null
             $misses = 0
         } catch {
             $misses++
             if ($misses -ge 6) {
+                # Said once per start, and the loop ends for certain: this used to be logged every
+                # few seconds for minutes while the engine it couldn't stop went on not answering.
                 Note "engine not answering for 30 s; restarting it"
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-                break
+                $giveUp = $true
             }
         }
-        Start-Sleep -Seconds 5
+        if (-not $giveUp) { Start-Sleep -Seconds 5 }
     }
+    if ($giveUp) { try { $null = $proc.WaitForExit(10000) } catch {} }
     if ($proc.HasExited) { Note "engine exited with code $($proc.ExitCode); restarting in 3 s (see logs\mosaic-engine.log)" }
     Start-Sleep -Seconds 3
 }

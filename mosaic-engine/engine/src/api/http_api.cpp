@@ -165,7 +165,10 @@ json tailOfTextFile(const std::filesystem::path& file, int tail) {
     while (!lines.empty() && lines.back().empty()) lines.pop_back();
     json out = json::array();
     size_t keep = static_cast<size_t>(std::clamp(tail, 1, 20000));
-    for (size_t i = lines.size() > keep ? lines.size() - keep : 0; i < lines.size(); ++i) out.push_back(lines[i]);
+    // A log may hold bytes that aren't UTF-8 (PowerShell writes the PC's own code page): those
+    // become U+FFFD, so the reply is always valid JSON.
+    for (size_t i = lines.size() > keep ? lines.size() - keep : 0; i < lines.size(); ++i)
+        out.push_back(json::parse(json(lines[i]).dump(-1, ' ', false, json::error_handler_t::replace)));
     return out;
 }
 
