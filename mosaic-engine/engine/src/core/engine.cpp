@@ -56,8 +56,11 @@ std::set<std::string> neededSources(const Layout& l) {
         }
         if (!hidden) needed.insert(s.id);
     }
-    for (auto& o : l.outputs)
+    for (auto& o : l.outputs) {
         if (o.enabled && o.source != "canvas") needed.insert(o.source);
+        // A screen that is a group of its own takes its one stream directly, covered on the canvas or not.
+        if (const SourceConfig* s = o.enabled ? outputGroupStream(l, o) : nullptr) needed.insert(s->id);
+    }
     return needed;
 }
 
@@ -410,6 +413,27 @@ void Engine::renderFrame(const Layout& layout, uint64_t frameId, Clock::time_poi
                 solid = true;
             }
         }
+        // A screen that is a group of its own, showing one stream: it takes the stream itself, at
+        // its own resolution (its patch of the canvas is far smaller than what it sends), upright
+        // on the screen whatever the output's tilt, fitted or filled as the group says. With no
+        // picture yet, or its signal lost and a fallback image to show, the canvas patch is it.
+        OutputConfig own;
+        ScaleMode fit = ScaleMode::Fill;
+        if (const SourceConfig* one = outputGroupStream(layout, *o, &fit)) {
+            auto it = sources_.find(one->id);
+            if (it != sources_.end() && it->second.hasFrame && !(it->second.signalLost && fallbackFor(layout, *one))) {
+                own = *o;
+                own.source = one->id;
+                own.angle = 0.f;
+                own.scaleMode = fit;
+                bool cropped = one->crop.w > 0 && one->crop.h > 0;
+                own.crop = cropped ? one->crop : Rect{0, 0, it->second.w, it->second.h};
+                o = &own;
+                src = it->second.tex[it->second.current];
+                sw = float(it->second.w);
+                sh = float(it->second.h);
+            }
+        }
         Uniforms u = makeUniforms(0, 0, float(w), float(h));
         u.crop[0] = float(o->crop.x);
         u.crop[1] = float(o->crop.y);
@@ -643,13 +667,38 @@ void Engine::renderCanvas(const Layout& layout, const std::set<std::string>& nee
             drawTitle(sc, s);
             continue;
         }
+        bool cropped = sc.crop.w > 0 && sc.crop.h > 0;
+        float cx = cropped ? float(sc.crop.x) : 0.f, cy = cropped ? float(sc.crop.y) : 0.f;
+        float cw = cropped ? float(sc.crop.w) : float(s.w), ch = cropped ? float(sc.crop.h) : float(s.h);
+        // Another shape than its rect: fill cuts the picture to the rect's shape (about its
+        // middle); fit shows all of it on black. Stretch (the default) leaves both as they are.
+        const float rectAspect = float(sc.rect.w) / float(std::max(1, sc.rect.h)), picAspect = cw / std::max(1.f, ch);
+        if (sc.fit == ScaleMode::Fill && cw > 0 && ch > 0) {
+            if (picAspect > rectAspect) {
+                float keep = ch * rectAspect;
+                cx += (cw - keep) / 2, cw = keep;
+            } else {
+                float keep = cw / rectAspect;
+                cy += (ch - keep) / 2, ch = keep;
+            }
+        } else if (sc.fit == ScaleMode::Fit && cw > 0 && ch > 0 && std::fabs(picAspect - rectAspect) > 0.001f) {
+            Uniforms bars = u;
+            const float black[3] = {0.f, 0.f, 0.f};
+            std::copy(black, black + 3, bars.bg);
+            bars.iparams[3] = 1;  // solid
+            renderer_.drawTextured(canvas_, bars);
+            float dw = float(sc.rect.w), dh = float(sc.rect.h);
+            if (picAspect > rectAspect) dh = dw / picAspect;
+            else dw = dh * picAspect;
+            u = makeUniforms(float(sc.rect.x) + (float(sc.rect.w) - dw) / 2, float(sc.rect.y) + (float(sc.rect.h) - dh) / 2, dw, dh);
+            u.fparams[3] = sc.opacity;
+        }
         u.sizes[0] = float(s.w);
         u.sizes[1] = float(s.h);
-        bool cropped = sc.crop.w > 0 && sc.crop.h > 0;
-        u.crop[0] = cropped ? float(sc.crop.x) : 0.f;
-        u.crop[1] = cropped ? float(sc.crop.y) : 0.f;
-        u.crop[2] = cropped ? float(sc.crop.w) : float(s.w);
-        u.crop[3] = cropped ? float(sc.crop.h) : float(s.h);
+        u.crop[0] = cx;
+        u.crop[1] = cy;
+        u.crop[2] = cw;
+        u.crop[3] = ch;
         if (s.hasAlpha) u.iparams[3] |= 2;  // blend by the image's own alpha too
         renderer_.drawTextured(s.tex[s.current], u);
         drawTitle(sc, s);

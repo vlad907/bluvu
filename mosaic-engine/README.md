@@ -415,6 +415,7 @@ Across the whole source there's also:
 | POST | `/api/outputs` | add an output (partial body; defaults filled in) |
 | PATCH | `/api/outputs/:id` | change any field; applied on the next frame |
 | DELETE | `/api/outputs/:id` | remove |
+| POST | `/api/outputs/:id/group` | make this standalone output a group of its own (`{name, id}`, optional), so a control system can choose what that one screen shows. The output keeps its id, NDI name, size, rotation, tilt and place on a receiving PC; the group is its patch of the canvas. Showing one stream, the screen gets the stream itself at the output's resolution, upright on a tilted screen, filled or fitted (`PATCH /api/walls/:id {fit}`), never stretched. See docs/CONTROL_API.md |
 | GET | `/api/outputs/:id/snapshot.jpg` | full-res frame (header `X-Frame-Id`) |
 | GET | `/api/outputs/:id/frame.bgra` | the same frame as raw BGRA (UYVY decoded); headers `X-Width`, `X-Height`, `X-Frame-Id` |
 | GET | `/api/preview/:target.jpg` | low-res live preview, `target` = `canvas` or an output id |

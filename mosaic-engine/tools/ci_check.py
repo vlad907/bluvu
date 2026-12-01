@@ -417,6 +417,72 @@ with tempfile.TemporaryDirectory() as tmp:
                 decoder = wait_for(lambda: vstatus()["video"].get("decoder"), timeout=10)
                 check(bool(decoder), f"the status names the decoder it got ({decoder})")
         call("DELETE", f"/api/sources/{vid['id']}")
+
+        # A standalone output made a group of its own (POST /api/outputs/{id}/group), so a control
+        # system can give that one screen a stream. The output here is a small tilted patch of the
+        # canvas sent as a much larger picture, like a venue's side screens.
+        print("an output as a group of its own:", flush=True)
+        def side_of(l=None):
+            l = l or json.loads(get("/api/layout")[1])
+            return next((o for o in l["outputs"] if o["id"] == "side"), None)
+        call("POST", "/api/outputs", {"id": "side", "name": "Side screen", "ndiName": "CI_Side", "width": 1280, "height": 720, "pixelFormat": "bgra",
+                                      "crop": {"x": 2000, "y": 200, "w": 400, "h": 225}, "angle": 30})
+        before = side_of()
+        # The stand-in a control system used before: a plain 1 x 1 group over the same patch, with its own output.
+        call("POST", "/api/walls", {"id": "bv-side", "name": "Stand-in", "cols": 1, "rows": 1, "outputWidth": 400, "outputHeight": 226, "x": 2000, "y": 200, "fitCanvas": False})
+        check(any(o["id"] == "bv-side-1" for o in json.loads(get("/api/layout")[1])["outputs"]), "(a stand-in group with its own generated output is there first)")
+        made = call("POST", "/api/outputs/side/group", {"name": "Side"})
+        lay = json.loads(get("/api/layout")[1])
+        after = side_of(lay)
+        same = {k: (before.get(k), after.get(k)) for k in ("id", "ndiName", "width", "height", "crop", "angle", "rotation", "pixelFormat", "enabled") if before.get(k) != after.get(k)}
+        check(not same and after.get("group") == "side", f"the output keeps its id, NDI name, size, crop and tilt, and now belongs to the group {same or ''}")
+        wall = next((w for w in lay["walls"] if w["id"] == "side"), {})
+        check(wall.get("output") == "side" and (wall.get("x"), wall.get("y"), wall.get("areaWidth"), wall.get("areaHeight")) == (2000, 200, 400, 225) and made["group"]["id"] == "side",
+              "the group is the output's patch of the canvas, not its resolution")
+        check(not any(w["id"] == "bv-side" for w in lay["walls"]) and not any(o["id"] == "bv-side-1" for o in lay["outputs"]), "the stand-in group and its output are gone")
+        ctl = next((g for g in json.loads(get("/api/control")[1])["groups"] if g["id"] == "side"), None)
+        check(ctl is not None and ctl["on"] is False and {"full", "two", "quad"} <= {a["id"] for a in ctl["arrangements"]} and ctl.get("output") == "side" and (ctl["width"], ctl["height"]) == (400, 225),
+              "it is in the control API like any group, with its arrangements")
+        check(call("POST", "/api/outputs/side/group", {})["group"]["id"] == "side", "asking again is fine (it already is one)")
+        # PUT /api/walls/{id} (which regenerates a grid group's outputs) leaves this one's output alone.
+        call("PUT", "/api/walls/side", {"cols": 2, "rows": 2, "outputWidth": 640, "outputHeight": 360, "x": 0, "y": 0})
+        check({k: side_of().get(k) for k in ("width", "height", "crop", "angle")} == {k: before.get(k) for k in ("width", "height", "crop", "angle")} and len(json.loads(get("/api/layout")[1])["outputs"]) == len(lay["outputs"]),
+              "regenerating the group changes nothing about the output and makes no others")
+        call("POST", "/api/walls/side/show", {"ndiName": "CI (Nothing)"})
+        ctl = next(g for g in json.loads(get("/api/control")[1])["groups"] if g["id"] == "side")
+        check(ctl["on"] and ctl["arrangement"] == "full" and ctl["slots"][0]["ndiName"] == "CI (Nothing)", "a stream can be shown on it")
+        if can_video:
+            # One stream on it: the screen gets the stream itself, upright and whole, at its own
+            # resolution. Through its tilted patch of the canvas its corners would show the pattern around it.
+            call("POST", "/api/walls/side/slots/1", {"video": "clip.mp4"})
+            spots = [(40, 40), (1240, 40), (40, 680), (1240, 680), (640, 360)]
+            flat = lambda img: all(close(pixel(img, *p), pixel(img, 640, 360), 40) for p in spots) and (close(pixel(img, 640, 360), (255, 0, 0), 60) or close(pixel(img, 640, 360), (0, 0, 255), 60))
+            check(wait_for(lambda: flat(frame("side")), timeout=20), f"one stream fills the tilted screen upright, corner to corner {[pixel(frame('side'), *p) for p in spots]}")
+            # A portrait screen (the output turned 90): a 16:9 stream fills it (cut, not stretched), or with fit shows whole between black bars.
+            call("PATCH", "/api/outputs/side", {"rotation": 90, "angle": 0})
+            check(wait_for(lambda: flat(frame("side")), timeout=10), "on a portrait screen it fills the screen too")
+            call("PATCH", "/api/walls/side", {"fit": "fit"})
+            def barred():
+                img = frame("side")
+                mid = pixel(img, 640, 360)
+                return (close(mid, (255, 0, 0), 60) or close(mid, (0, 0, 255), 60)) and close(pixel(img, 60, 360), (0, 0, 0), 40) and close(pixel(img, 1220, 360), (0, 0, 0), 40) and close(pixel(img, 640, 30), mid, 40)
+            check(wait_for(barred, timeout=10), f"with fit, the whole picture is there between black bars {[pixel(frame('side'), *p) for p in [(60, 360), (640, 360), (1220, 360)]]}")
+            check(next(g for g in json.loads(get("/api/control")[1])["groups"] if g["id"] == "side")["fit"] == "fit", "and the control API says so")
+        # The output's crop moves: the group and what it shows move with it.
+        call("PATCH", "/api/outputs/side", {"crop": {"x": 100, "y": 1200, "w": 800, "h": 450}})
+        lay = json.loads(get("/api/layout")[1])
+        wall = next(w for w in lay["walls"] if w["id"] == "side")
+        slot = next(x for x in lay["sources"] if x.get("group") == "side")
+        check((wall["x"], wall["y"], wall["areaWidth"], wall["areaHeight"]) == (100, 1200, 800, 450) and slot["rect"] == {"x": 100, "y": 1200, "w": 800, "h": 450},
+              f"moving the output's crop moves the group and its stream with it ({slot['rect']})")
+        kept = side_of(lay)
+        call("DELETE", "/api/walls/side?outputs=delete")
+        lay = json.loads(get("/api/layout")[1])
+        back = side_of(lay)
+        check(back is not None and "group" not in back and {k: back.get(k) for k in ("ndiName", "width", "height", "crop")} == {k: kept.get(k) for k in ("ndiName", "width", "height", "crop")}
+              and not any(w["id"] == "side" for w in lay["walls"]) and not any(x.get("group") == "side" for x in lay["sources"]),
+              "deleting the group leaves the output as a standalone output again, even when asked to delete its outputs")
+        call("DELETE", "/api/outputs/side")
         call("DELETE", "/api/media/clip.mp4")
 
         # Arrangements: a group's area divided into slots with one stream each, switched from a

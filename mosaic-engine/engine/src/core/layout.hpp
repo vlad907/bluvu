@@ -41,6 +41,9 @@ struct SourceConfig {
     std::string titleText;                    // what the tag says; empty = the layer's name up to its " (" ("BOX1 (Zowie...)" -> "BOX1")
     std::string group;                        // wall group whose content this is (set by its presets), or empty
     int slot = 0;                             // which slot of the group's arrangement it fills (1..N); 0 = placed by hand
+    // How its picture goes into its rect when their shapes differ: stretched (as always before),
+    // fit (all of it, black bars) or fill (cut to the rect's shape). A group's `fit` sets it on its slots.
+    ScaleMode fit = ScaleMode::Stretch;
 };
 
 // What one wall group shows: its sources, placed relative to the group's top-left corner,
@@ -118,6 +121,13 @@ struct WallConfig {
     // switching it back on brings it back.
     std::vector<SourceConfig> parked;
     std::string parkedArrangement;
+    // A group made from one existing output (makeOutputGroup) instead of generating its own: that
+    // output's id. The group is the output's patch of the canvas (areaWidth x areaHeight at x, y,
+    // kept equal to the output's crop); the output keeps everything of its own. "" = a grid group.
+    std::string output;
+    int areaWidth = 0, areaHeight = 0;
+    // How a stream goes into a slot of another shape: stretched, fit (black bars) or fill (cut).
+    ScaleMode fit = ScaleMode::Stretch;
 };
 
 // A way to divide a group's area into slots.
@@ -274,6 +284,17 @@ bool moveWall(Layout& l, const std::string& id, int x, int y);
 bool removeWall(Layout& l, const std::string& id, bool removeOutputs);
 // Size of a wall group on the canvas, bezel gaps included.
 Rect wallBounds(const WallConfig& w);
+// Makes a group of one existing output, so its screen can be given streams like any group's. The
+// output keeps its id, NDI name, size, rotation, tilt, colours, display and place on a receiving
+// PC; only its `group` is set. The group is the output's patch of the canvas. Returns the group's
+// id ("" with `error` set). `id` / `name` empty: the output's. A stand-in group "bv-<output id>"
+// (a plain 1 x 1 group laid over the same patch, with its own generated output) is replaced: its
+// content and presets move to the new group and it is removed with its output.
+std::string makeOutputGroup(Layout& l, const std::string& outputId, const std::string& id, const std::string& name, std::string& error);
+// The output-made group whose one stream `o` should show directly: the source that fills the
+// group ("full", one slot, opaque), or null. The engine then gives the screen that stream at the
+// output's own resolution, upright whatever the output's tilt, instead of its patch of the canvas.
+const SourceConfig* outputGroupStream(const Layout& l, const OutputConfig& o, ScaleMode* fit = nullptr);
 
 // Group content. The group's sources are those with source.group == group id; they are
 // drawn over the layout's other sources.

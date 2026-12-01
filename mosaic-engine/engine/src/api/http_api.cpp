@@ -532,8 +532,12 @@ struct HttpApi::Impl {
         }
         bool on = std::any_of(l.sources.begin(), l.sources.end(), [&](auto& s) { return s.group == w.id; });
         Rect b = wallBounds(w);
-        return {{"group", w.id},     {"on", on},           {"canRestore", !on && !w.parked.empty()}, {"arrangement", on ? w.arrangement : ""},
-                {"slots", on ? slots : json::array()},     {"arrangements", arrangements},           {"width", b.w}, {"height", b.h}};
+        json out = {{"group", w.id},     {"on", on},           {"canRestore", !on && !w.parked.empty()}, {"arrangement", on ? w.arrangement : ""},
+                    {"slots", on ? slots : json::array()},     {"arrangements", arrangements},           {"width", b.w}, {"height", b.h}};
+        // A group made from one output (POST /api/outputs/{id}/group): which, and how a stream of
+        // another shape goes on its screen.
+        if (!w.output.empty()) out["output"] = w.output, out["fit"] = w.fit == ScaleMode::Fit ? "fit" : w.fit == ScaleMode::Fill ? "fill" : "stretch";
+        return out;
     }
 
     json backgroundControl(const Layout& l, const std::set<std::string>* lostIn = nullptr) {
@@ -972,6 +976,26 @@ struct HttpApi::Impl {
             if (!ok) return sendError(res, 404, "no such output");
             sendJson(res, {{"deleted", id}});
         }));
+        // Makes a group of this one output, so its screen can be given streams like any group's:
+        // {name, id} (both optional; the output's by default). The output keeps its id, NDI
+        // name, size, rotation, tilt, colours, display and place on a receiving PC. Deleting the
+        // group (DELETE /api/walls/{id}) makes it a standalone output again.
+        s.Post(R"(/api/outputs/([A-Za-z0-9_\-]+)/group)", guard([this](const httplib::Request& req, httplib::Response& res) {
+            std::string id = req.matches[1], group, error;
+            json body = parseBody(req);
+            if (!store.active()->findOutput(id)) return sendError(res, 404, "no such output");
+            std::vector<std::string> problems;
+            store.mutateActive(
+                [&](Layout& l) {
+                    group = makeOutputGroup(l, id, body.value("id", ""), body.value("name", ""), error);
+                    return !group.empty();
+                },
+                &problems);
+            if (group.empty()) return sendError(res, 409, error);
+            auto l = store.active();
+            json out = {{"group", *l->findWall(group)}, {"output", *l->findOutput(id)}, {"control", groupControl(*l, *l->findWall(group))}};
+            sendJson(res, out, 201);
+        }));
         s.Get(R"(/api/outputs/([A-Za-z0-9_\-]+)/snapshot\.jpg)", guard([this](const httplib::Request& req, httplib::Response& res) {
             std::string jpeg;
             uint64_t frameId = 0;
@@ -1067,7 +1091,7 @@ struct HttpApi::Impl {
                 &problems);
             sendJson(res, withProblems(*store.active(), problems));
         }));
-        // Changes a group's name or fallback image without regenerating its outputs.
+        // Changes a group's name, fallback image or `fit` without regenerating its outputs.
         s.Patch(R"(/api/walls/([A-Za-z0-9_\-]+))", guard([this](const httplib::Request& req, httplib::Response& res) {
             std::string id = req.matches[1];
             json body = parseBody(req);
@@ -1076,6 +1100,13 @@ struct HttpApi::Impl {
                     if (w.id == id) {
                         w.name = body.value("name", w.name);
                         w.fallbackImage = body.value("fallbackImage", w.fallbackImage);
+                        // How streams go into its slots when their shapes differ: stretch, fit or fill.
+                        if (body.contains("fit") && body["fit"].is_string()) {
+                            std::string fit = body["fit"].get<std::string>();
+                            w.fit = fit == "fit" ? ScaleMode::Fit : fit == "fill" ? ScaleMode::Fill : ScaleMode::Stretch;
+                            for (auto& src : l.sources)
+                                if (src.group == w.id && src.slot > 0) src.fit = w.fit;
+                        }
                         return true;
                     }
                 return false;
@@ -1087,6 +1118,8 @@ struct HttpApi::Impl {
         s.Post(R"(/api/walls/([A-Za-z0-9_\-]+)/move)", guard([this](const httplib::Request& req, httplib::Response& res) {
             std::string id = req.matches[1];
             json body = parseBody(req);
+            if (const WallConfig* w = store.active()->findWall(id); w && !w->output.empty())
+                return sendError(res, 409, "the group '" + id + "' is the output '" + w->output + "': it is where that output's crop is (PATCH /api/outputs/" + w->output + ")");
             bool ok = store.mutateActive([&](Layout& l) {
                 const WallConfig* w = l.findWall(id);
                 return w && moveWall(l, id, body.value("x", w->x), body.value("y", w->y));

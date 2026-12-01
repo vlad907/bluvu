@@ -187,6 +187,45 @@ export function WallPanel({
       </div>
     );
 
+  // A group made from one existing output: nothing to generate. It is that output's patch of the canvas.
+  if (wall?.output) {
+    const out = layout.outputs.find((o) => o.id === wall.output);
+    return (
+      <div className="inspector">
+        {head}
+        <small className="muted">
+          This group is the output “{out?.name ?? wall.output}”: its patch of the canvas ({wall.areaWidth} × {wall.areaHeight} at {wall.x}, {wall.y}). The output keeps its own
+          stream name, size, rotation and tilt; change those on the output. Showing one stream, the screen gets that stream itself at the output's full resolution, upright even on
+          a tilted screen.
+        </small>
+        <div className="group">
+          <h3>A stream of another shape</h3>
+          <label className="field wide">
+            <span>Goes on the screen</span>
+            <select
+              value={wall.fit ?? "fill"}
+              onChange={(e) =>
+                api
+                  .patchWall(wall.id, { fit: e.target.value as "stretch" | "fit" | "fill" })
+                  .then(onChanged)
+                  .catch(onError)
+              }
+            >
+              <option value="fill">filling it (the edges are cut)</option>
+              <option value="fit">whole (black bars)</option>
+              <option value="stretch">stretched</option>
+            </select>
+          </label>
+        </div>
+        <div className="group">
+          <button className="danger" onClick={() => onRemove(false)} title="The output carries on as a standalone output, showing what lies under it on the canvas">
+            Back to a standalone output
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="inspector">
       {head}

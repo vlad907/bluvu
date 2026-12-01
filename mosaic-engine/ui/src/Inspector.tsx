@@ -90,6 +90,7 @@ export function Inspector({
   onDelete,
   shownOn = [],
   onBezel,
+  onMakeGroup,
 }: {
   layout: Layout;
   output: Output;
@@ -97,6 +98,7 @@ export function Inspector({
   onDelete: () => void;
   shownOn?: string[]; // "Endpoint · Display N" for each endpoint display showing it
   onBezel?: () => void; // selects its whole group for bezel correction
+  onMakeGroup?: () => void; // makes this one output a group of its own
 }) {
   const crop = (k: keyof Rect) => (v: number) => onPatch({ crop: { ...output.crop, [k]: v } });
   const [gpus, setGpus] = useState<GpuInfo[]>([]);
@@ -136,6 +138,11 @@ export function Inspector({
       {onBezel && (
         <button onClick={onBezel} title="Select all displays of this group and correct for their bezels">
           Bezel correction for its group…
+        </button>
+      )}
+      {onMakeGroup && (
+        <button onClick={onMakeGroup} title="So a control system can choose what this one screen shows. The output stays exactly as it is: its stream name, size, tilt and its place on a receiving PC.">
+          Make it its own group
         </button>
       )}
 

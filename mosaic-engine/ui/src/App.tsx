@@ -412,6 +412,15 @@ export function App() {
             ? () => setMulti(layout.outputs.filter((o) => o.group === selected.group).map((o) => o.id))
             : undefined
         }
+        onMakeGroup={
+          !selected.group && selected.source === "canvas"
+            ? () =>
+                api
+                  .makeOutputGroup(selected.id, selected.name)
+                  .then((r) => (reload(), setWallEdit({ id: r.group.id })))
+                  .catch(onError)
+            : undefined
+        }
         onPatch={(p) => patch(selected.id, p)}
         onDelete={async () => {
           if (!(await dialog.confirm(`Remove ${selected.name}?`, { message: "Its NDI stream stops.", okLabel: "Remove", danger: true }))) return;

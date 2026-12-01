@@ -223,10 +223,17 @@ export interface Wall {
   presets: GroupPreset[];
   activePreset: string;
   fallbackImage?: string; // media file shown where one of its streams has no signal
+  // A group made from one existing output: that output's id, and its patch of the canvas
+  // (the output's crop). Such a group generates no outputs of its own.
+  output?: string;
+  areaWidth?: number;
+  areaHeight?: number;
+  fit?: "stretch" | "fit" | "fill"; // how a stream of another shape goes into a slot
 }
 
 // Where a wall group sits on the canvas, bezel gaps included.
 export function wallBounds(w: Wall): Rect {
+  if (w.output && w.areaWidth && w.areaHeight) return { x: w.x, y: w.y, w: w.areaWidth, h: w.areaHeight };
   const sideways = w.rotation === 90 || w.rotation === 270;
   const cw = sideways ? w.outputHeight : w.outputWidth;
   const ch = sideways ? w.outputWidth : w.outputHeight;
@@ -609,7 +616,8 @@ export const api = {
   deleteSource: (id: string) => call("DELETE", `/api/sources/${id}`),
   createWall: (w: Partial<Wall>) => call<Layout>("POST", "/api/walls", w),
   putWall: (id: string, w: Partial<Wall>) => call<Layout>("PUT", `/api/walls/${id}`, w),
-  patchWall: (id: string, p: { name?: string; fallbackImage?: string }) => call<Wall>("PATCH", `/api/walls/${id}`, p),
+  makeOutputGroup: (output: string, name: string) => call<{ group: Wall }>("POST", `/api/outputs/${output}/group`, { name }),
+  patchWall: (id: string, p: { name?: string; fallbackImage?: string; fit?: "stretch" | "fit" | "fill" }) => call<Wall>("PATCH", `/api/walls/${id}`, p),
   moveWall: (id: string, x: number, y: number) => call<Layout>("POST", `/api/walls/${id}/move`, { x, y }),
   deleteWall: (id: string, removeOutputs: boolean) => call("DELETE", `/api/walls/${id}${removeOutputs ? "?outputs=delete" : ""}`),
   saveGroupPreset: (group: string, name: string) => call<GroupPreset>("POST", `/api/walls/${group}/presets`, { name }),

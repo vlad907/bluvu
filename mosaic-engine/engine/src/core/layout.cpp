@@ -115,6 +115,7 @@ void to_json(json& j, const SourceConfig& s) {
         j["playing"] = s.playing;
     }
     if (!s.group.empty()) j["group"] = s.group;
+    if (s.fit != ScaleMode::Stretch) j["fit"] = toString(s.fit);
     if (s.slot > 0) j["slot"] = s.slot;
     if (s.title) j["title"] = true;
     if (!s.titleText.empty()) j["titleText"] = s.titleText;
@@ -139,6 +140,7 @@ void from_json(const json& j, SourceConfig& s) {
     s.enabled = j.value("enabled", s.enabled);
     s.animated = j.value("animated", s.animated);
     s.group = j.value("group", s.group);
+    if (j.contains("fit")) s.fit = scaleModeFrom(j.at("fit").get<std::string>());
     s.title = j.value("title", s.title);
     s.titleText = j.value("titleText", s.titleText);
 }
@@ -232,6 +234,8 @@ void to_json(json& j, const WallConfig& w) {
              {"presets", w.presets}, {"activePreset", w.activePreset}, {"fallbackImage", w.fallbackImage}};
     if (!w.arrangement.empty()) j["arrangement"] = w.arrangement;
     if (!w.parked.empty()) j["parked"] = w.parked, j["parkedArrangement"] = w.parkedArrangement;
+    if (!w.output.empty()) j["output"] = w.output, j["areaWidth"] = w.areaWidth, j["areaHeight"] = w.areaHeight;
+    if (!w.output.empty() || w.fit != ScaleMode::Stretch) j["fit"] = toString(w.fit);
 }
 
 void from_json(const json& j, WallConfig& w) {
@@ -254,6 +258,10 @@ void from_json(const json& j, WallConfig& w) {
     w.arrangement = j.value("arrangement", w.arrangement);
     if (j.contains("parked")) w.parked = j.at("parked").get<std::vector<SourceConfig>>();
     w.parkedArrangement = j.value("parkedArrangement", w.parkedArrangement);
+    w.output = j.value("output", w.output);
+    w.areaWidth = j.value("areaWidth", w.areaWidth);
+    w.areaHeight = j.value("areaHeight", w.areaHeight);
+    if (j.contains("fit")) w.fit = scaleModeFrom(j.at("fit").get<std::string>());
 }
 
 void to_json(json& j, const EndpointDisplay& d) {
@@ -479,6 +487,53 @@ std::vector<std::string> normalize(Layout& l) {
             if (p.name.empty()) p.name = p.id;
         }
     }
+    // Groups made from an output: the group is that output's patch of the canvas, wherever the
+    // output's crop is now, and what the group shows moves with it. The output itself is left as it is.
+    for (auto it = l.walls.begin(); it != l.walls.end();) {
+        WallConfig& w = *it;
+        if (w.output.empty()) {
+            w.areaWidth = w.areaHeight = 0;
+            ++it;
+            continue;
+        }
+        OutputConfig* o = nullptr;
+        for (auto& x : l.outputs)
+            if (x.id == w.output) o = &x;
+        if (!o || o->source != "canvas") {
+            problems.push_back("group '" + w.id + "' was made from the output '" + w.output + "', which " + (o ? "no longer shows the canvas" : "is gone") + "; the group is removed");
+            std::string gone = w.id;
+            for (auto& x : l.outputs)
+                if (x.group == gone) x.group.clear();
+            std::erase_if(l.sources, [&](const SourceConfig& s) { return s.group == gone; });
+            it = l.walls.erase(it);
+            continue;
+        }
+        const bool hadArea = w.areaWidth > 0 && w.areaHeight > 0;
+        Rect before = wallBounds(w);
+        w.cols = w.rows = 1;
+        w.gapX = w.gapY = 0;
+        w.fitCanvas = false;
+        w.outputWidth = o->width;
+        w.outputHeight = o->height;
+        w.rotation = o->rotation;
+        w.pixelFormat = o->pixelFormat;
+        w.x = o->crop.x;
+        w.y = o->crop.y;
+        w.areaWidth = o->crop.w;
+        w.areaHeight = o->crop.h;
+        o->group = w.id;
+        Rect after = wallBounds(w);
+        if (hadArea && (before.x != after.x || before.y != after.y || before.w != after.w || before.h != after.h))
+            for (auto& src : l.sources) {
+                if (src.group != w.id) continue;
+                // Scaled with the patch (slots are fractions of it), moved with it.
+                double sx = double(after.w) / before.w, sy = double(after.h) / before.h;
+                int x0 = after.x + int(std::lround((src.rect.x - before.x) * sx)), y0 = after.y + int(std::lround((src.rect.y - before.y) * sy));
+                int x1 = after.x + int(std::lround((src.rect.x + src.rect.w - before.x) * sx)), y1 = after.y + int(std::lround((src.rect.y + src.rect.h - before.y) * sy));
+                src.rect = {x0, y0, std::max(1, x1 - x0), std::max(1, y1 - y0)};
+            }
+        ++it;
+    }
 
     ids.clear();
     n = 0;
@@ -518,6 +573,7 @@ std::vector<std::string> normalize(Layout& l) {
 }
 
 Rect wallBounds(const WallConfig& w) {
+    if (!w.output.empty() && w.areaWidth > 0 && w.areaHeight > 0) return {w.x, w.y, w.areaWidth, w.areaHeight};
     bool sideways = w.rotation == 90 || w.rotation == 270;
     int cellW = sideways ? w.outputHeight : w.outputWidth;  // panel size on the canvas
     int cellH = sideways ? w.outputWidth : w.outputHeight;
@@ -552,6 +608,19 @@ static void fitCanvasToWalls(Layout& l) {
 
 void applyWall(Layout& l, WallConfig w) {
     if (w.id.empty()) w.id = w.name.empty() ? "wall" : idFromName(w.name);
+    // A group made from an output has no grid to generate: its output is the one it was made
+    // from, left as it is. Only what isn't the output's own can be set here.
+    for (auto& existing : l.walls)
+        if (existing.id == w.id && !existing.output.empty()) {
+            if (!w.name.empty()) existing.name = w.name;
+            existing.fallbackImage = w.fallbackImage;
+            existing.fit = w.fit;
+            for (auto& src : l.sources)
+                if (src.group == existing.id && src.slot > 0) src.fit = existing.fit;
+            return;
+        }
+    w.output.clear();
+    w.areaWidth = w.areaHeight = 0;
     Layout probe;
     probe.walls = {w};
     normalize(probe);  // clamp the wall's values, sanitize its id
@@ -642,6 +711,7 @@ void applyWall(Layout& l, WallConfig w) {
 bool moveWall(Layout& l, const std::string& id, int x, int y) {
     for (auto& w : l.walls) {
         if (w.id != id) continue;
+        if (!w.output.empty()) return false;  // it is where its output's crop is: move that
         x = std::clamp(x, 0, kMaxDimension);
         y = std::clamp(y, 0, kMaxDimension);
         int dx = x - w.x, dy = y - w.y;
@@ -660,6 +730,8 @@ bool moveWall(Layout& l, const std::string& id, int x, int y) {
 bool removeWall(Layout& l, const std::string& id, bool removeOutputs) {
     auto it = std::find_if(l.walls.begin(), l.walls.end(), [&](const WallConfig& w) { return w.id == id; });
     if (it == l.walls.end()) return false;
+    // A group made from an output never takes that output with it: it goes back to standalone.
+    if (!it->output.empty()) removeOutputs = false;
     l.walls.erase(it);
     if (removeOutputs) {
         l.outputs.erase(std::remove_if(l.outputs.begin(), l.outputs.end(), [&](const OutputConfig& o) { return o.group == id; }),
@@ -671,6 +743,75 @@ bool removeWall(Layout& l, const std::string& id, bool removeOutputs) {
     for (auto& src : l.sources)
         if (src.group == id) src.group.clear();
     return true;
+}
+
+std::string makeOutputGroup(Layout& l, const std::string& outputId, const std::string& idIn, const std::string& nameIn, std::string& error) {
+    OutputConfig* o = nullptr;
+    for (auto& x : l.outputs)
+        if (x.id == outputId) o = &x;
+    if (!o) return error = "no such output", "";
+    if (o->source != "canvas") return error = "the output '" + outputId + "' shows the source '" + o->source + "', not the canvas: a group is a patch of the canvas", "";
+    if (const WallConfig* in = l.findWall(o->group)) {
+        if (in->output == outputId) return in->id;  // already done
+        return error = "the output '" + outputId + "' is part of the group '" + in->id + "'", "";
+    }
+    std::string id = sanitizeId(idIn.empty() ? outputId : idIn);
+    if (id.empty()) return error = "the group needs an id", "";
+    if (l.findWall(id)) return error = "there is already a group '" + id + "'", "";
+
+    WallConfig w;
+    w.id = id;
+    w.name = !nameIn.empty() ? nameIn : !o->name.empty() ? o->name : outputId;
+    w.output = outputId;
+    w.fit = ScaleMode::Fill;  // a stream of another shape fills the screen; nothing is ever stretched
+    w.fitCanvas = false;
+
+    // The stand-in a control system laid over this screen before this existed: its content and
+    // presets carry over, and it goes, with the output it generated.
+    const std::string standIn = "bv-" + outputId;
+    std::string arrangement;
+    std::vector<SlotContent> slots;
+    if (const WallConfig* old = l.findWall(standIn)) {
+        w.presets = old->presets;
+        w.fallbackImage = old->fallbackImage;
+        w.parked = old->parked;
+        w.parkedArrangement = old->parkedArrangement;
+        arrangement = old->arrangement;
+        slots = groupSlots(l, *old);
+        std::erase_if(l.sources, [&](const SourceConfig& s) { return s.group == standIn; });
+        std::set<std::string> gone;
+        for (auto& x : l.outputs)
+            if (x.group == standIn) gone.insert(x.id);
+        std::erase_if(l.outputs, [&](const OutputConfig& x) { return x.group == standIn; });
+        for (auto& e : l.endpoints)
+            std::erase_if(e.displays, [&](const EndpointDisplay& d) { return gone.count(d.output) > 0; });
+        std::erase_if(l.walls, [&](const WallConfig& x) { return x.id == standIn; });
+    }
+    l.walls.push_back(w);
+    normalize(l);  // takes the area from the output's crop, sets the output's group
+    if (!arrangement.empty() && std::any_of(slots.begin(), slots.end(), [](const SlotContent& c) { return !c.empty(); })) {
+        std::string ignored;
+        arrangeGroup(l, id, arrangement, &slots, ignored);
+    }
+    return id;
+}
+
+const SourceConfig* outputGroupStream(const Layout& l, const OutputConfig& o, ScaleMode* fit) {
+    if (o.group.empty() || o.source != "canvas") return nullptr;
+    const WallConfig* w = l.findWall(o.group);
+    if (!w || w->output != o.id || w->arrangement != "full") return nullptr;
+    const SourceConfig* only = nullptr;
+    for (auto& s : l.sources) {
+        if (s.group != w->id) continue;
+        if (only) return nullptr;  // more than one layer: the patch of the canvas is the picture
+        only = &s;
+    }
+    Rect b = wallBounds(*w);
+    if (!only || only->slot != 1 || !only->enabled || only->opacity < 1.f || only->title) return nullptr;
+    if (only->rect.x != b.x || only->rect.y != b.y || only->rect.w != b.w || only->rect.h != b.h) return nullptr;
+    if (only->type != SourceType::Ndi && only->type != SourceType::Video && only->type != SourceType::Capture) return nullptr;
+    if (fit) *fit = w->fit;
+    return only;
 }
 
 static WallConfig* findWallMut(Layout& l, const std::string& id) {
@@ -864,6 +1005,7 @@ bool arrangeGroup(Layout& l, const std::string& groupId, const std::string& arra
         s.id = "slot-" + std::to_string(i + 1);
         s.slot = static_cast<int>(i + 1);
         s.rect = a->slots[i].rect;
+        s.fit = w->fit;
         sources.push_back(s);
     }
     replaceGroupSources(l, *w, sources);
