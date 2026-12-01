@@ -21,7 +21,7 @@ Runs the engine on a frozen test pattern and checks real pixels:
 
 Set MOSAIC_SOFTWARE_GPU=1 to run on WARP (no GPU needed). Exits non-zero on failure.
 """
-import argparse, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import argparse, json, os, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
@@ -135,8 +135,12 @@ with tempfile.TemporaryDirectory() as tmp:
     os.makedirs(f"{tmp}/layouts")
     json.dump(layout, open(f"{tmp}/layouts/ci.json", "w"))
     log = open(os.path.join(args.out, "engine.log"), "w")
+    # Downloads from a YouTube link are done by yt-dlp; here a stand-in that prints what it prints
+    # and writes a file where it would (tools/fake_ytdlp.py), so nothing is fetched from anywhere.
+    quote = (lambda s: f'"{s}"') if os.name == "nt" else (lambda s: "'" + s + "'")
+    fake_env = dict(os.environ, MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci",
-                             "--port", str(args.port), "--ui", os.path.join(root, "ui", "dist")], stderr=log, stdout=log)
+                             "--port", str(args.port), "--ui", os.path.join(root, "ui", "dist")], stderr=log, stdout=log, env=fake_env)
     try:
         for _ in range(60):
             try:
@@ -624,6 +628,27 @@ with tempfile.TemporaryDirectory() as tmp:
             # in whole clock ticks, so a lightly loaded canvas thread may not show in 300 ms.
             names = [t["name"] for t in cpu["threads"]]
             check(len(names) >= 1 and all(t["percent"] > 0 for t in cpu["threads"]), f"and which threads use it ({names[:6]})")
+
+        print("a video from a YouTube link:", flush=True)
+        def refused(url):
+            try:
+                call("POST", "/api/media/downloads", {"url": url})
+                return False
+            except urllib.error.HTTPError as e:
+                return e.code == 400
+        check(refused("https://example.com/watch?v=aaaaaaaaaaa") and refused("https://youtu.be/abc; echo x") and refused("https://www.youtube.com/watch?v=$(echo x)") and refused(""),
+              "a link that isn't a YouTube video is refused, and nothing of it is run")
+        job = call("POST", "/api/media/downloads", {"url": "https://www.youtube.com/watch?list=PL1&v=abcDEF_-123&t=4s", "quality": "compatible"})
+        check(job["state"] in ("queued", "downloading") and job["url"] == "https://www.youtube.com/watch?v=abcDEF_-123" and job["quality"] == "compatible", "a link is queued by its video id alone")
+        bad = call("POST", "/api/media/downloads", {"url": "youtu.be/FAILFAILFAI"})
+        jobs = lambda: {j["id"]: j for j in json.loads(get("/api/media/downloads")[1])["jobs"]}
+        done = wait_for(lambda: jobs()[job["id"]]["state"] == "done" and jobs()[bad["id"]]["state"] == "failed", timeout=30)
+        got = jobs()
+        check(done and got[job["id"]]["file"] == "Fake clip [abcDEF_-123].mp4" and got[job["id"]]["title"] == "Fake clip" and got[job["id"]]["percent"] == 100,
+              f"it downloads into the media folder, with its title and progress ({got[job['id']]['state']}, {got[job['id']]['file']!r})")
+        check(any(f["name"] == "Fake clip [abcDEF_-123].mp4" and f["kind"] == "video" for f in json.loads(get("/api/media")[1])["files"]), "and is there to choose as a video")
+        check(got[bad["id"]]["error"] == "[youtube] FAILFAILFAI: Video unavailable", f"one that fails says why ({got[bad['id']]['error']!r})")
+        call("DELETE", "/api/media/" + urllib.parse.quote("Fake clip [abcDEF_-123].mp4"))
 
         print("history and logs:", flush=True)
         hist_page = json.loads(get("/api/system/history")[1])

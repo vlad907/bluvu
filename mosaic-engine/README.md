@@ -415,6 +415,8 @@ Across the whole source there's also:
 | POST | `/api/outputs` | add an output (partial body; defaults filled in) |
 | PATCH | `/api/outputs/:id` | change any field; applied on the next frame |
 | DELETE | `/api/outputs/:id` | remove |
+| GET | `/api/media/downloads` | videos being fetched from YouTube links: `{available, why, jobs: [{id, url, quality, state: queued/downloading/done/failed, percent, title, file, error}]}`. `available` is false (with `why`) when yt-dlp isn't installed on the media server |
+| POST | `/api/media/downloads` | `{url, quality, playlist}`: the media server downloads that YouTube video into its media folder (or a playlist folder) with yt-dlp; one at a time. `quality` is `best` (the highest resolution; above 1080p that is AV1 or VP9) or `compatible` (H.264, at most 1080p, which every GPU decodes). Needs yt-dlp and ffmpeg on the media server: `winget install yt-dlp.yt-dlp` and `winget install Gyan.FFmpeg`. Only the video's id from the link is passed on. `DELETE /api/media/downloads/:id` cancels one |
 | POST | `/api/outputs/:id/group` | make this standalone output a group of its own (`{name, id}`, optional), so a control system can choose what that one screen shows. The output keeps its id, NDI name, size, rotation, tilt and place on a receiving PC; the group is its patch of the canvas. Showing one stream, the screen gets the stream itself at the output's resolution, upright on a tilted screen, filled or fitted (`PATCH /api/walls/:id {fit}`), never stretched. See docs/CONTROL_API.md |
 | GET | `/api/outputs/:id/snapshot.jpg` | full-res frame (header `X-Frame-Id`) |
 | GET | `/api/outputs/:id/frame.bgra` | the same frame as raw BGRA (UYVY decoded); headers `X-Width`, `X-Height`, `X-Frame-Id` |

@@ -25,6 +25,7 @@
 #include "core/canvases.hpp"
 #include "io/capture.hpp"
 #include "io/video_file.hpp"
+#include "core/downloads.hpp"
 #include "core/engine.hpp"
 #include "core/history.hpp"
 #include "core/layout_store.hpp"
@@ -646,7 +647,11 @@ struct HttpApi::Impl {
         return j;
     }
 
-    Impl(Canvases& c, LayoutStore& s) : canvases(c), store(s), history(c.mediaDir().parent_path() / "history") {}
+    Impl(Canvases& c, LayoutStore& s)
+        : canvases(c), store(s), history(c.mediaDir().parent_path() / "history"), downloads(c.mediaDir(), [this](const json& job) {
+              bool ok = job.value("state", "") == "done";
+              history.event("media", "media server", ok ? "downloaded \"" + job.value("file", "") + "\" from YouTube" : "a YouTube download failed: " + job.value("error", ""), nowSeconds());
+          }) {}
     ~Impl() {
         running = false;
         if (historyThread.joinable()) historyThread.join();
@@ -655,6 +660,8 @@ struct HttpApi::Impl {
     // ---- what happened, kept on disk (core/history.hpp) ----
     History history;
     std::thread historyThread;
+    // Videos fetched into the media folder from a YouTube link (core/downloads.hpp).
+    Downloads downloads;
 
     // Everything's vitals now, as History::sample() takes them. `syncOf`: how far apart a
     // layout's receiving PCs show the same frame (ms), or -1.
@@ -1281,6 +1288,26 @@ struct HttpApi::Impl {
             if (ec) return sendError(res, 500, ec.message());
             sendJson(res, {{"name", name}, {"bytes", bytes}, {"kind", isVideoName(name) ? "video" : "image"}}, 201);
         });
+        // A video from a YouTube link, downloaded into the media folder by the media server itself
+        // (yt-dlp, which has to be installed there). POST {url, quality: best | compatible,
+        // playlist: a playlist folder, optional} queues it: 202 with the job. GET lists the jobs
+        // with their progress, and says whether yt-dlp is there. DELETE /{id} cancels one.
+        s.Get("/api/media/downloads", guard([this](const httplib::Request&, httplib::Response& res) { sendJson(res, downloads.status()); }));
+        s.Post("/api/media/downloads", guard([this](const httplib::Request& req, httplib::Response& res) {
+            json body = parseBody(req);
+            std::string folder = body.value("playlist", ""), error;
+            if (!folder.empty() && !safeFolderName(folder)) return sendError(res, 400, "a playlist's name has no / \\ : * ? \" < > |");
+            int id = downloads.start(body.value("url", ""), body.value("quality", "best"), folder, error);
+            if (!id) return sendError(res, error.rfind("yt-dlp isn't", 0) == 0 ? 409 : 400, error);
+            json status = downloads.status();
+            for (auto& j : status["jobs"])
+                if (j.value("id", 0) == id) return sendJson(res, j, 202);
+            sendError(res, 500, "the download wasn't queued");
+        }));
+        s.Delete(R"(/api/media/downloads/(\d+))", guard([this](const httplib::Request& req, httplib::Response& res) {
+            if (!downloads.cancel(std::stoi(req.matches[1]))) return sendError(res, 404, "no such download running");
+            sendJson(res, {{"cancelled", std::stoi(req.matches[1])}});
+        }));
         // The file itself, streamed from disk (videos can be gigabytes).
         s.Get(R"(/api/media/([^/]+))", guard([this](const httplib::Request& req, httplib::Response& res) {
             std::string name = req.matches[1];

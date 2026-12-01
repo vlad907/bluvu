@@ -44,6 +44,23 @@ export interface AudioInfo {
   }[];
 }
 
+// A video the media server is fetching from a YouTube link into its media folder.
+export interface DownloadJob {
+  id: number;
+  url: string;
+  quality: "best" | "compatible";
+  state: "queued" | "downloading" | "done" | "failed";
+  percent: number; // of the part being fetched now (the picture, then the sound)
+  title: string;
+  file: string; // its name in the media folder, once done
+  error: string;
+}
+export interface DownloadsInfo {
+  available: boolean; // yt-dlp is installed on the media server
+  why: string; // if not: what to install
+  jobs: DownloadJob[]; // newest first
+}
+
 // What happened, from the history the media server keeps on disk (one line per event).
 export interface HistoryEvent {
   at: string; // local time, "YYYY-MM-DD HH:MM:SS"
@@ -559,6 +576,9 @@ export const api = {
   getLayout: (id: string) => call<Layout>("GET", `/api/layouts/${id}`),
   importLayout: (l: Layout) => call<Layout>("POST", "/api/layouts", l),
   media: () => call<{ files: MediaFile[]; folder: string }>("GET", "/api/media").then((r) => r.files),
+  downloads: () => call<DownloadsInfo>("GET", "/api/media/downloads"),
+  startDownload: (url: string, quality: "best" | "compatible") => call<DownloadJob>("POST", "/api/media/downloads", { url, quality }),
+  cancelDownload: (id: number) => call("DELETE", `/api/media/downloads/${id}`),
   mediaFolder: () => call<{ files: MediaFile[]; folder: string }>("GET", "/api/media").then((r) => r.folder),
   // XHR rather than fetch, for upload progress (8K videos take a while).
   uploadMedia: (file: File, onProgress?: (fraction: number) => void, playlist?: string) =>
