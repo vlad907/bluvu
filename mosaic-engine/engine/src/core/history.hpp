@@ -1,0 +1,68 @@
+// What happened, kept on disk: the wall's vitals every half minute and an event each time
+// something worth knowing changes (a receiver's screen freezes, an input loses its signal or
+// changes resolution, a canvas falls behind, frames are dropped, a PC goes offline).
+//
+// The live numbers (GET /api/metrics, /api/endpoints) say how things are now; a stutter someone
+// saw an hour ago is gone from them. This is where to look afterwards.
+//
+// Files, one per day, in <data>/history: events-YYYY-MM-DD.jsonl and vitals-YYYY-MM-DD.jsonl
+// (one JSON object per line). Events are kept 60 days, vitals 14.
+#pragma once
+
+#include <filesystem>
+#include <map>
+#include <mutex>
+#include <set>
+#include <string>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace mosaic {
+
+// What deriveEvents() carries from one snapshot to the next.
+struct HistoryState {
+    struct Slow {
+        double since = 0, lowest = 0;
+    };
+    std::map<std::string, Slow> slow;      // canvas id -> behind since
+    std::set<std::string> seenFreezes;     // receiver host + when + what: already recorded
+    std::set<std::string> flags;           // conditions that are on now (hot GPU, screens apart, busy CPU)
+};
+
+// The events between two snapshots (`prev` null: the first one). A snapshot is
+//   {t, cpu: {machine, engine},
+//    inputs:    [{name, signal, w, h, fps, dropped}],
+//    canvases:  [{id, name, up, fps, target, gpuMs, restarts, error, syncMs,
+//                 outputs: [{id, name, kind: ndi|display, fps, conn, dropped, open, error}]}],
+//    receivers: [{host, name, online, version, fps, hz, spreadMs, gpuTempC, freezesTotal,
+//                 freezes: [{at, cause, detail, ms}]}]}
+// Each event is {kind, where, text} plus what belongs to it.
+std::vector<nlohmann::json> deriveEvents(const nlohmann::json& prev, const nlohmann::json& cur, HistoryState& state);
+
+class History {
+public:
+    explicit History(std::filesystem::path dir);
+    // A snapshot, every few seconds: its events are written, and every `vitalsEvery`-th one in full.
+    void sample(const nlohmann::json& snapshot, int vitalsEvery = 6);
+    // An event of its own (the engine started, an update was asked for).
+    void event(const std::string& kind, const std::string& where, const std::string& text, double unixTime);
+    // {days: [...], day, lines: [...]}: the last `tail` lines of a day ("" = the latest one that has
+    // any), newest last; `contains` keeps the lines with that text (any case).
+    nlohmann::json read(const std::string& kind, const std::string& day, int tail, const std::string& contains) const;
+
+private:
+    void append(const std::string& kind, double unixTime, const nlohmann::json& line);
+    void prune();
+    std::filesystem::path dir_;
+    mutable std::mutex m_;
+    nlohmann::json prev_;
+    HistoryState state_;
+    int samples_ = 0;
+    std::string prunedDay_;
+};
+
+// Local time as "YYYY-MM-DD HH:MM:SS".
+std::string localTimeText(double unixTime);
+
+}  // namespace mosaic

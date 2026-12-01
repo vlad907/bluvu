@@ -426,6 +426,8 @@ Across the whole source there's also:
 | GET | `/api/capture` | capture devices, and the open ones (size, fps, viewers, error) |
 | GET / PUT | `/api/system/ndi` | `{"gpuDecode": bool}`: NDI\|HX inputs (H.264 / H.265 from encoder boxes) decoded on the GPU's video decoder instead of the CPU. Off by default; in the editor under Settings → Media |
 | GET | `/api/system/cpu` | where the engine's CPU time goes: `{cores, machinePercent, enginePercent, threads: [{name, threads, percent}]}`, busiest first (`percent` is of one core; unnamed threads are grouped by the DLL they started in). Measures for `?ms=` (default 1000) before answering |
+| GET | `/api/system/history` | what happened, from the history kept on disk (`data/history`, one file per day): an event each time a receiver's screen freezes, an input loses its signal or changes resolution, a canvas falls behind, frames aren't sent, a screen closes or a PC goes offline (kept 60 days), and everything's vitals every half minute (14 days). `?kind=events` (default) or `vitals`, `?day=YYYY-MM-DD` (default: the latest), `?tail=` lines (default 500), `?q=` text to look for. `{kind, days, day, lines}` |
+| GET | `/api/system/logs` | this PC's log files, to read from anywhere: `{logs: [{name, file, bytes, modified}]}`, and with `?name=` (`engine`, `engine-earlier`: the runs before this one, `watchdog`, `update`, `update-earlier`) the last `?tail=` lines (default 400) in `lines` |
 | GET | `/api/system/decoders` | Windows' video decoders per codec, and which are hardware (why a video decodes in software) |
 | GET | `/api/layouts` | saved layouts |
 | GET / DELETE | `/api/layouts/:id` | |

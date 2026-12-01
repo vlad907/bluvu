@@ -59,6 +59,16 @@ while ($true) {
     }
     Rotate $Log
     Rotate $Watchdog
+    # The engine's log starts empty each time it starts. What the last run wrote (why it stopped,
+    # if it said) goes to mosaic-engine-history.log first, so it can still be read afterwards.
+    try {
+        $History = Join-Path $LogDir "mosaic-engine-history.log"
+        Rotate $History
+        if ((Test-Path $Log) -and (Get-Item $Log).Length -gt 0) {
+            Add-Content -Path $History -Value "", "======== engine run that ended before $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss') ========"
+            Get-Content $Log -Tail 4000 | Add-Content -Path $History
+        }
+    } catch {}
     # One engine at a time: a copy left from before (or started by hand) is replaced.
     Get-Process mosaic_engine -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Note "starting $Exe $($engineArgs -join ' ')"

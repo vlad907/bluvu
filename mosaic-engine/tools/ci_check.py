@@ -559,6 +559,16 @@ with tempfile.TemporaryDirectory() as tmp:
             names = [t["name"] for t in cpu["threads"]]
             check(len(names) >= 1 and all(t["percent"] > 0 for t in cpu["threads"]), f"and which threads use it ({names[:6]})")
 
+        print("history and logs:", flush=True)
+        hist_page = json.loads(get("/api/system/history")[1])
+        check(any("the engine started" in e["text"] for e in hist_page["lines"]) and hist_page["day"] in hist_page["days"], "the history has the engine's start as its first event")
+        try:
+            get("/api/system/logs?name=..%2Fx")
+            refused = False
+        except urllib.error.HTTPError as e:
+            refused = e.code == 404
+        check(isinstance(json.loads(get("/api/system/logs")[1])["logs"], list) and refused, "the PC's logs are listed, and only those can be read")
+
         print("NDI|HX decoding setting:", flush=True)
         check(json.loads(get("/api/system/ndi")[1])["gpuDecode"] is False, "NDI|HX inputs are decoded on the CPU unless asked otherwise")
         check(call("PUT", "/api/system/ndi", {"gpuDecode": True})["gpuDecode"] is True, "GPU decoding can be switched on")
@@ -847,6 +857,11 @@ print("a canvas picks the GPU its monitors are on:", flush=True)
 gg = subprocess.run([args.engine, "--gpu-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in gg.stdout.splitlines()), end="", flush=True)
 check(gg.returncode == 0 and "all passed" in gg.stdout, "with two cards of the same model numbered either way round, a canvas ends up on the one its monitor is on")
+
+print("the history records what happened:", flush=True)
+hh = subprocess.run([args.engine, "--history-self-test"], capture_output=True, text=True, timeout=60)
+print("".join("  " + line + "\n" for line in hh.stdout.splitlines()), end="", flush=True)
+check(hh.returncode == 0 and "all passed" in hh.stdout, "freezes, lost signals, resolution changes, slow canvases and dropped frames become events, kept on disk")
 
 # NDI streams that can't start at first: like a canvas starting again while its old streams still
 # hold their names. A test NDI system refuses each name 6 times (the engine's first 5 quick tries

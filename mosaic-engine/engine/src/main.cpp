@@ -4,6 +4,7 @@
 //                 [--ui ./ui/dist] [--run-seconds N] [--snapshot-dir DIR] [--layout ID] [--software-gpu]
 //   mosaic_engine --audio-self-test     # the audio delay logic against a simulated network
 //   mosaic_engine --gpu-self-test       # which GPU a canvas picks when two cards are the same model
+//   mosaic_engine --history-self-test   # the events the history records from successive snapshots
 #include <atomic>
 #include <csignal>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 namespace mosaic {
 int audioSelfTest();  // audio/audio_selftest.cpp
 int gpuChoiceSelfTest();  // core/gpu_choice_selftest.cpp
+int historySelfTest();  // core/history_selftest.cpp
 }
 
 namespace fs = std::filesystem;
@@ -44,6 +46,7 @@ struct Options {
     bool softwareGpu = false;
     bool audioSelfTest = false;
     bool gpuSelfTest = false;
+    bool historySelfTest = false;
 };
 
 Options parse(int argc, char** argv) {
@@ -67,6 +70,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--software-gpu") o.softwareGpu = true;
         else if (a == "--audio-self-test") o.audioSelfTest = true;
         else if (a == "--gpu-self-test") o.gpuSelfTest = true;
+        else if (a == "--history-self-test") o.historySelfTest = true;
         else if (a == "--help" || a == "-h") {
             std::cout << "usage: mosaic_engine [--port N] [--host ADDR] [--data DIR] [--layouts DIR] [--ui DIR]\n"
                          "                     [--layout ID] [--run-seconds N] [--snapshot-dir DIR] [--software-gpu]\n";
@@ -95,6 +99,7 @@ int main(int argc, char** argv) {
     }
     if (opt.audioSelfTest) return audioSelfTest();
     if (opt.gpuSelfTest) return gpuChoiceSelfTest();
+    if (opt.historySelfTest) return historySelfTest();
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
 

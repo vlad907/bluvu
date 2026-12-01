@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, type Layout, type Metrics } from "./api";
+import { useEffect, useState } from "react";
+import { api, type HistoryPage, type Layout, type Metrics } from "./api";
 import { FADES } from "./Panels";
 
 const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
@@ -37,6 +37,73 @@ export function StatusBar({ metrics, onOpen }: { metrics: Metrics | null; onOpen
         {e.backend} · {e.device} · NDI {e.ndi}
       </span>
     </footer>
+  );
+}
+
+// What happened: the events the media server writes down as they happen (a receiver's screen
+// freezing, an input losing its signal or changing resolution, a canvas falling behind, frames
+// not sent, a PC going offline), across every canvas, kept for 60 days.
+function EventLog() {
+  const [page, setPage] = useState<HistoryPage | null>(null);
+  const [day, setDay] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      api
+        .eventLog(day, q)
+        .then((p) => alive && setPage(p))
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 5000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [day, q]);
+  const lines = page ? [...page.lines].reverse() : [];
+  const counts = new Map<string, number>();
+  for (const e of lines) counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1);
+  return (
+    <>
+      <div className="monitor-head">
+        <h2>What happened</h2>
+        <select value={day || page?.day || ""} onChange={(e) => setDay(e.target.value)} title="Day">
+          {(page?.days ?? []).slice().reverse().map((d) => (
+            <option key={d} value={d}>
+              {d}
+            </option>
+          ))}
+        </select>
+        <input placeholder="Search (a PC, an input, freeze…)" defaultValue={q} onKeyDown={(e) => e.key === "Enter" && setQ((e.target as HTMLInputElement).value)} onBlur={(e) => setQ(e.target.value)} />
+        <small className="muted">
+          {lines.length ? [...counts].map(([k, n]) => `${n} ${k}`).join(" · ") : "nothing recorded"}
+          {lines.length >= 400 ? " (the last 400)" : ""}
+        </small>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>What</th>
+              <th>Where</th>
+              <th>Event</th>
+            </tr>
+          </thead>
+          <tbody>
+            {lines.map((e, i) => (
+              <tr key={`${e.at}-${i}`}>
+                <td>{e.at.slice(11)}</td>
+                <td>{e.kind === "freeze" && e.cause ? `freeze (${e.cause})` : e.kind}</td>
+                <td>{e.where}</td>
+                <td>{e.text}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -125,6 +192,7 @@ export function MonitorView({ metrics }: { metrics: Metrics | null }) {
           </tbody>
         </table>
       </div>
+      <EventLog />
     </div>
   );
 }

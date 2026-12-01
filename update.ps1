@@ -8,6 +8,17 @@ $ErrorActionPreference = "Stop"
 $AppDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ($Unattended) {
     New-Item -ItemType Directory -Force -Path (Join-Path $AppDir "logs") | Out-Null
+    # update.log is this update's alone (the editor reads its end). The one before goes to
+    # update-history.log first, so an update that went wrong can still be read after the next one.
+    try {
+        $last = Join-Path $AppDir "logs\update.log"
+        $kept = Join-Path $AppDir "logs\update-history.log"
+        if (Test-Path $last) {
+            if ((Test-Path $kept) -and (Get-Item $kept).Length -gt 5MB) { Move-Item -Force $kept "$kept.1" }
+            Add-Content -Path $kept -Value "", "======== update log last written $((Get-Item $last).LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss')) ========"
+            Get-Content $last | Add-Content -Path $kept
+        }
+    } catch {}
     Start-Transcript -Path (Join-Path $AppDir "logs\update.log") -Force | Out-Null
 }
 $EngineDir = Join-Path $AppDir "mosaic-engine"

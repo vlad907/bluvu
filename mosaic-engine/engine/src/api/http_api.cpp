@@ -26,6 +26,7 @@
 #include "io/capture.hpp"
 #include "io/video_file.hpp"
 #include "core/engine.hpp"
+#include "core/history.hpp"
 #include "core/layout_store.hpp"
 #include "io/video_io.hpp"
 #include "util/cpu_usage.hpp"
@@ -138,6 +139,34 @@ json lastUpdateResult(const std::filesystem::path& appDir) {
     }
     if (result.empty()) result = "no result in logs\\update.log (still running, or stopped early)";
     return {{"time", when}, {"ok", ok}, {"result", result}};
+}
+
+// The last `tail` lines of a text file as UTF-8 (Windows PowerShell writes some logs as UTF-16).
+json tailOfTextFile(const std::filesystem::path& file, int tail) {
+    std::ifstream f(file, std::ios::binary);
+    std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (data.size() >= 2 && static_cast<unsigned char>(data[0]) == 0xFF && static_cast<unsigned char>(data[1]) == 0xFE) {
+        std::string narrow;  // UTF-16LE: these logs are plain text, so the low bytes are it
+        for (size_t i = 2; i + 1 < data.size(); i += 2) narrow += data[i + 1] == 0 ? data[i] : '?';
+        data = narrow;
+    } else if (data.size() >= 3 && static_cast<unsigned char>(data[0]) == 0xEF && static_cast<unsigned char>(data[1]) == 0xBB) {
+        data.erase(0, 3);
+    }
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start <= data.size()) {
+        size_t end = data.find('\n', start);
+        std::string line = data.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        lines.push_back(line);
+        if (end == std::string::npos) break;
+        start = end + 1;
+    }
+    while (!lines.empty() && lines.back().empty()) lines.pop_back();
+    json out = json::array();
+    size_t keep = static_cast<size_t>(std::clamp(tail, 1, 20000));
+    for (size_t i = lines.size() > keep ? lines.size() - keep : 0; i < lines.size(); ++i) out.push_back(lines[i]);
+    return out;
 }
 
 #ifdef _WIN32
@@ -610,7 +639,104 @@ struct HttpApi::Impl {
         return j;
     }
 
-    Impl(Canvases& c, LayoutStore& s) : canvases(c), store(s) {}
+    Impl(Canvases& c, LayoutStore& s) : canvases(c), store(s), history(c.mediaDir().parent_path() / "history") {}
+    ~Impl() {
+        running = false;
+        if (historyThread.joinable()) historyThread.join();
+    }
+
+    // ---- what happened, kept on disk (core/history.hpp) ----
+    History history;
+    std::thread historyThread;
+
+    // Everything's vitals now, as History::sample() takes them. `syncOf`: how far apart a
+    // layout's receiving PCs show the same frame (ms), or -1.
+    json vitalsNow(const std::function<double(const Layout&)>& syncOf) {
+        json snap = {{"t", nowSeconds()}};
+        CpuUsage u = measureCpu(300);
+        snap["cpu"] = {{"machine", std::round(u.machinePercent)}, {"engine", std::round(u.enginePercent)}};
+        std::map<std::string, json> inputs;  // by name: every canvas receives each input itself
+        json canvasList = json::array(), receivers = json::array();
+        std::set<std::string> seenHosts;
+        for (auto& [id, run] : canvases.all()) {
+            auto l = store.snapshot(id);
+            if (!l) continue;
+            json c = {{"id", id}, {"name", l->name.empty() ? l->id : l->name}, {"restarts", run ? run->restarts : 0}};
+            c["error"] = !run ? "" : run->engine && run->engine->failed() ? run->engine->failure() : run->error;
+            if (run && run->engine) {
+                json m = run->engine->metrics();
+                const json& e = m["engine"];
+                c["up"] = std::round(e.value("uptimeSec", 0.0));
+                c["fps"] = std::round(e.value("renderFps", 0.0) * 10) / 10;
+                c["target"] = e.value("targetFps", 0.0);
+                c["gpuMs"] = std::round(e.value("gpuMs", 0.0) * 10) / 10;
+                c["late"] = e.value("lateFrames", 0);
+                json outs = json::array();
+                for (auto& o : m.value("outputs", json::array())) {
+                    if (!o.value("enabled", true)) continue;
+                    json j = {{"id", o.value("id", "")}, {"name", o.value("name", "")}, {"fps", std::round(o.value("fps", 0.0) * 10) / 10}};
+                    if (o.value("sink", "") == "display") {
+                        j["kind"] = "display";
+                        j["open"] = o.value("open", false);
+                        j["error"] = o.value("error", "");
+                    } else {
+                        j["kind"] = "ndi";
+                        j["conn"] = o.value("connections", -1);
+                        j["dropped"] = o.value("droppedNoBuffer", int64_t{0}) + o.value("droppedQueue", int64_t{0});
+                    }
+                    outs.push_back(j);
+                }
+                c["outputs"] = outs;
+                for (auto& s : m.value("sources", json::array())) {
+                    std::string type = s.value("type", "");
+                    if (type != "ndi" && type != "capture") continue;
+                    std::string name = s.value("id", "");
+                    for (auto& cfg : l->sources)
+                        if (cfg.id == name) name = !cfg.ndiName.empty() ? cfg.ndiName : !cfg.name.empty() ? cfg.name : cfg.id;
+                    json& in = inputs[name];
+                    if (in.is_null()) in = {{"name", name}, {"signal", "ok"}, {"w", 0}, {"h", 0}, {"fps", 0.0}, {"dropped", 0}};
+                    if (s.value("signal", "") == "lost") in["signal"] = "lost";
+                    if (in.value("w", 0) == 0 && s.value("width", 0) > 0) in["w"] = s.value("width", 0), in["h"] = s.value("height", 0);
+                    in["fps"] = std::max(in.value("fps", 0.0), std::round(s.value("inputFps", 0.0) * 10) / 10);
+                    in["dropped"] = in.value("dropped", int64_t{0}) + s.value("framesDropped", int64_t{0});
+                }
+            }
+            if (double sync = syncOf(*l); sync >= 0) c["syncMs"] = sync;
+            canvasList.push_back(c);
+            for (auto& e : l->endpoints) {
+                if (!seenHosts.insert(hostKey(e.host)).second) continue;
+                json last = json::object();
+                {
+                    std::lock_guard lock(checkinMutex);
+                    auto it = checkins.find(hostKey(e.host));
+                    if (it != checkins.end()) last = it->second;
+                }
+                bool online = last.contains("time") && nowSeconds() - last.value("time", 0.0) < kEndpointOnlineSeconds;
+                json rx = last.value("receiver", json::object());
+                json gpu = last.value("diagnostics", json::object()).value("gpu", json::object());
+                json r = {{"host", hostKey(e.host)}, {"name", e.name.empty() ? e.host : e.name}, {"online", online}, {"version", last.value("appVersion", "")}};
+                if (online && rx.is_object() && !rx.empty()) {
+                    r["fps"] = std::round(rx.value("presentFps", 0.0) * 10) / 10;
+                    r["hz"] = rx.value("refreshHz", 0.0);
+                    r["spreadMs"] = rx.value("screenSpreadNowMs", 0.0);
+                    r["freezesTotal"] = rx.value("freezesTotal", 0);
+                    r["gapsAbsorbed"] = rx.value("gapsAbsorbed", 0);
+                    r["freezes"] = rx.value("freezes", json::array());
+                }
+                if (online && gpu.is_object() && gpu.contains("tempC") && gpu["tempC"].is_number()) {
+                    r["gpuTempC"] = gpu.value("tempC", 0.0);
+                    if (gpu.contains("util") && gpu["util"].is_number()) r["gpuUtil"] = gpu.value("util", 0.0);
+                }
+                receivers.push_back(r);
+            }
+        }
+        json inputList = json::array();
+        for (auto& [name, in] : inputs) inputList.push_back(in);
+        snap["inputs"] = inputList;
+        snap["canvases"] = canvasList;
+        snap["receivers"] = receivers;
+        return snap;
+    }
 
     // ---- the Mosaic Receiver, handed out to receiving PCs (their dashboards update themselves) ----
     std::filesystem::path binDir;
@@ -1731,6 +1857,46 @@ struct HttpApi::Impl {
                            {"enginePercent", std::round(u.enginePercent * 10.0) / 10.0},
                            {"threads", threads}});
         }));
+        // What happened, from the history kept on disk (core/history.hpp). ?kind=events (default) or
+        // vitals, ?day=YYYY-MM-DD (default: the latest), ?tail= lines (default 500), ?q= text to
+        // look for. {kind, days, day, lines}.
+        s.Get("/api/system/history", guard([this](const httplib::Request& req, httplib::Response& res) {
+            int tail = 500;
+            try {
+                if (req.has_param("tail")) tail = std::stoi(req.get_param_value("tail"));
+            } catch (const std::exception&) {
+            }
+            sendJson(res, history.read(req.get_param_value("kind"), req.get_param_value("day"), tail, req.get_param_value("q")));
+        }));
+        // This PC's log files, to read from anywhere: ?name= one of the listed logs, ?tail= lines
+        // (default 400). {logs: [{name, file, bytes, modified}], name, lines}.
+        s.Get("/api/system/logs", guard([this](const httplib::Request& req, httplib::Response& res) {
+            static const std::vector<std::pair<std::string, std::string>> kLogs = {
+                {"engine", "mosaic-engine.log"},          {"engine-earlier", "mosaic-engine-history.log"}, {"watchdog", "mosaic-engine-watchdog.log"},
+                {"watchdog-earlier", "mosaic-engine-watchdog.log.1"}, {"update", "update.log"},            {"update-earlier", "update-history.log"},
+                {"engine-out", "mosaic-engine.log.out"}};
+            json logs = json::array();
+            std::string name = req.get_param_value("name");
+            std::filesystem::path chosen;
+            if (!appDir.empty())
+                for (auto& [n, file] : kLogs) {
+                    auto p = appDir / "logs" / file;
+                    std::error_code ec;
+                    if (!std::filesystem::exists(p, ec)) continue;
+                    auto when = std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::last_write_time(p, ec) - std::filesystem::file_time_type::clock::now() +
+                                                                                 std::chrono::system_clock::now().time_since_epoch())
+                                    .count();
+                    logs.push_back({{"name", n}, {"file", file}, {"bytes", std::filesystem::file_size(p, ec)}, {"modified", localTimeText(static_cast<double>(when))}});
+                    if (n == name) chosen = p;
+                }
+            int tail = 400;
+            try {
+                if (req.has_param("tail")) tail = std::stoi(req.get_param_value("tail"));
+            } catch (const std::exception&) {
+            }
+            if (!name.empty() && chosen.empty()) return sendError(res, 404, "no log called '" + name + "' on this PC");
+            sendJson(res, {{"logs", logs}, {"name", name}, {"lines", chosen.empty() ? json::array() : tailOfTextFile(chosen, tail)}});
+        }));
         s.Get("/api/system/decoders", guard([](const httplib::Request&, httplib::Response& res) {
             json list = json::array();
             for (auto& d : listVideoDecoders()) list.push_back({{"codec", d.codec}, {"name", d.name}, {"hardware", d.hardware}});
@@ -1919,6 +2085,26 @@ struct HttpApi::Impl {
                 sink.done();
                 return true;
             });
+        });
+
+        // The history: a snapshot of everything every 5 s (its events are written as they happen,
+        // the vitals in full every half minute).
+        history.event("server", "media server", "the engine started (version " + gitVersion(appDir) + ")", nowSeconds());
+        historyThread = std::thread([this, groupSync] {
+            nameThread("history");
+            auto syncOf = [&](const Layout& l) {
+                json g = groupSync(l);
+                return g.contains("spreadMs") ? g.value("spreadMs", 0.0) : -1.0;
+            };
+            for (int tick = 0; running; ++tick) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                if (tick % 50 != 49) continue;
+                try {
+                    history.sample(vitalsNow(syncOf));
+                } catch (const std::exception& e) {
+                    std::cerr << "[history] " << e.what() << "\n";
+                }
+            }
         });
     }
 };

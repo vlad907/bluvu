@@ -44,6 +44,21 @@ export interface AudioInfo {
   }[];
 }
 
+// What happened, from the history the media server keeps on disk (one line per event).
+export interface HistoryEvent {
+  at: string; // local time, "YYYY-MM-DD HH:MM:SS"
+  kind: string; // freeze, input, canvas, output, display, receiver, sync, server
+  where: string;
+  text: string;
+  cause?: string; // a freeze's: network, wait, present, screen…
+  ms?: number;
+}
+export interface HistoryPage {
+  days: string[];
+  day: string;
+  lines: HistoryEvent[];
+}
+
 // A receiving PC's GPU (NVIDIA only) and what Windows logged about its display stack.
 export interface Diagnostics {
   gpu?: {
@@ -623,5 +638,6 @@ export const api = {
   deleteScene: (id: string) => call("DELETE", `/api/scenes/${id}`),
   updates: () => call<UpdateInfo>("GET", "/api/system/update"),
   audio: () => call<AudioInfo>("GET", "/api/audio"),
+  eventLog: (day: string, q: string) => call<HistoryPage>("GET", `/api/system/history?tail=400&day=${encodeURIComponent(day)}&q=${encodeURIComponent(q)}`),
   startUpdate: (target: "all" | "receivers") => call("POST", "/api/system/update", { target }),
 };

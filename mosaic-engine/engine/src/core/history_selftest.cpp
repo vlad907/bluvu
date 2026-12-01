@@ -1,0 +1,131 @@
+// `mosaic_engine --history-self-test`: the events the history derives from successive snapshots
+// (core/history.hpp), and that they come back from disk.
+#include <filesystem>
+#include <iostream>
+
+#include "core/history.hpp"
+
+using nlohmann::json;
+
+namespace mosaic {
+
+int historySelfTest() {
+    int failed = 0;
+    auto check = [&](bool ok, const char* what) {
+        std::cout << (ok ? "ok    " : "FAIL  ") << what << "\n";
+        if (!ok) ++failed;
+    };
+    auto has = [](const std::vector<json>& events, const char* kind, const char* text) {
+        for (auto& e : events)
+            if (e.value("kind", "") == kind && e.value("text", "").find(text) != std::string::npos) return true;
+        return false;
+    };
+    auto snap = [](double t) {
+        json input = {{"name", "BOX1"}, {"signal", "ok"}, {"w", 1920}, {"h", 1080}, {"fps", 60.0}, {"dropped", 0}};
+        json ndiOut = {{"id", "out-1"}, {"name", "Centre"}, {"kind", "ndi"}, {"fps", 30.0}, {"conn", 2}, {"dropped", 0}};
+        json screen = {{"id", "out-2"}, {"name", "Ultrawide"}, {"kind", "display"}, {"fps", 60.0}, {"open", true}, {"error", ""}};
+        json canvas = {{"id", "canvas-1"}, {"name", "inside bar"}, {"up", 600.0 + t}, {"fps", 30.0}, {"target", 30.0}, {"restarts", 0}, {"error", ""}, {"syncMs", 1.0}};
+        canvas["outputs"] = json::array({ndiOut, screen});
+        json freeze = {{"at", "2026-11-30 10:00:00.000"}, {"cause", "wait"}, {"detail", "window 3's screen didn't take a new picture for 90 ms"}, {"ms", 90.0}};
+        json pc = {{"host", "rcv00"}, {"name", "rcv00"}, {"online", true}, {"version", "aaa"}, {"spreadMs", 0.1}, {"gpuTempC", 50.0}};
+        pc["freezes"] = json::array({freeze});
+        json s = {{"t", t}};
+        s["cpu"] = {{"machine", 40}, {"engine", 30}};
+        s["inputs"] = json::array({input});
+        s["canvases"] = json::array({canvas});
+        s["receivers"] = json::array({pc});
+        return s;
+    };
+
+    HistoryState st;
+    json a = snap(0);
+    auto e = deriveEvents(nullptr, a, st);
+    check(e.size() == 1 && has(e, "freeze", "window 3"), "the first snapshot records the freezes a receiver already has, and nothing else");
+    e = deriveEvents(a, snap(5), st);
+    check(e.empty(), "nothing changed: no events");
+
+    json b = snap(10);
+    b["inputs"][0]["signal"] = "lost";
+    e = deriveEvents(a, b, st);
+    check(e.size() == 1 && has(e, "input", "BOX1 lost its signal"), "an input losing its signal");
+    json c = snap(15);
+    c["inputs"][0]["w"] = 1280, c["inputs"][0]["h"] = 720;
+    e = deriveEvents(b, c, st);
+    check(has(e, "input", "BOX1 has its signal back") && has(e, "input", "changed from 1920x1080 to 1280x720"), "the signal back, at another resolution");
+    json d = snap(20);
+    d["inputs"][0]["dropped"] = 7;
+    e = deriveEvents(a, d, st);
+    check(e.size() == 1 && has(e, "input", "7 frames dropped"), "frames dropped on the way in");
+
+    json slow = snap(30);
+    slow["canvases"][0]["fps"] = 21.0;
+    e = deriveEvents(a, slow, st);
+    check(e.size() == 1 && has(e, "canvas", "rendering 21.0 of 30 fps"), "a canvas falling behind is one event");
+    json slower = snap(35);
+    slower["canvases"][0]["fps"] = 17.0;
+    e = deriveEvents(slow, slower, st);
+    check(e.empty(), "still behind: no more events");
+    e = deriveEvents(slower, snap(60), st);
+    check(e.size() == 1 && has(e, "canvas", "back at 30.0 fps after 30 s (lowest 17.0)"), "and one when it's over, with how long and how low");
+    json starting = snap(70);
+    starting["canvases"][0]["up"] = 4.0, starting["canvases"][0]["fps"] = 3.0;
+    e = deriveEvents(a, starting, st);
+    check(e.size() == 1 && has(e, "canvas", "inside bar started again"), "a canvas that started again is said once, and its first seconds aren't 'behind'");
+
+    json out = snap(80);
+    out["canvases"][0]["outputs"][0]["dropped"] = 12, out["canvases"][0]["outputs"][0]["conn"] = 1;
+    out["canvases"][0]["outputs"][1]["open"] = false, out["canvases"][0]["outputs"][1]["error"] = "its monitor is off";
+    e = deriveEvents(a, out, st);
+    check(has(e, "output", "12 frames not sent (Centre)") && has(e, "output", "a receiver stopped taking Centre") && has(e, "display", "Ultrawide closed: its monitor is off"),
+          "frames not sent, a receiver leaving a stream, a screen closing");
+
+    json pc = snap(90);
+    json gap = {{"at", "2026-11-30 10:05:00.000"}, {"cause", "network"}, {"detail", "no frames from MEDIA-SERVER for 400 ms"}, {"ms", 400.0}};
+    pc["receivers"][0]["freezes"] = json::array({gap, a["receivers"][0]["freezes"][0]});
+    pc["receivers"][0]["spreadMs"] = 15.8, pc["receivers"][0]["gpuTempC"] = 88.0, pc["canvases"][0]["syncMs"] = 20.0, pc["cpu"]["machine"] = 97;
+    e = deriveEvents(a, pc, st);
+    check(e.size() == 5 && has(e, "freeze", "no frames from MEDIA-SERVER") && has(e, "sync", "rcv00's screens show the same frame 15.8 ms apart") &&
+              has(e, "receiver", "GPU is at 88") && has(e, "sync", "receiving PCs show the same frame 20.0 ms apart") && has(e, "server", "CPU is at 97"),
+          "a new freeze (not the old one again), screens apart, a hot GPU, PCs apart, a busy CPU");
+    e = deriveEvents(pc, pc, st);
+    check(e.empty(), "those conditions staying on: no more events");
+    e = deriveEvents(pc, snap(100), st);
+    check(e.size() == 4 && has(e, "sync", "back within") && has(e, "receiver", "back down") && has(e, "server", "back to 40"), "and one each when they're over");
+    json off = snap(110);
+    off["receivers"][0]["online"] = false;
+    e = deriveEvents(a, off, st);
+    check(e.size() == 1 && has(e, "receiver", "rcv00 went offline"), "a receiving PC going offline");
+    json updated = snap(120);
+    updated["receivers"][0]["version"] = "bbb";
+    e = deriveEvents(off, updated, st);
+    check(has(e, "receiver", "back online") && has(e, "receiver", "from version aaa to bbb"), "back online, on another version");
+
+    // On disk: written, read back, filtered; and a freeze isn't written again after a restart.
+    auto dir = std::filesystem::temp_directory_path() / "mosaic-history-selftest";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        History h(dir);
+        h.event("server", "media server", "the engine started", 1796100000);
+        h.sample(snap(1796100005));
+        json lostNow = snap(1796100010);
+        lostNow["inputs"][0]["signal"] = "lost";
+        h.sample(lostNow);
+        json r = h.read("events", "", 100, "");
+        check(r["lines"].size() == 3 && r["lines"][2].value("text", "") == "BOX1 lost its signal" && !r.value("day", "").empty(), "events are written and read back in order");
+        check(h.read("events", "", 100, "box1")["lines"].size() == 1, "and can be searched");
+        check(h.read("events", "", 1, "")["lines"].size() == 1 && h.read("vitals", "", 100, "")["lines"].size() == 1, "the last lines only; vitals every sixth snapshot");
+        check(h.read("events", "../x", 100, "")["lines"].empty(), "a day that isn't one reads nothing");
+    }
+    {
+        History again(dir);
+        again.sample(snap(1796100020));
+        check(again.read("events", "", 100, "freeze")["lines"].size() == 1, "after a restart, a freeze already written isn't written again");
+    }
+    std::filesystem::remove_all(dir, ec);
+
+    std::cout << (failed ? "FAILED\n" : "all passed\n");
+    return failed ? 1 : 0;
+}
+
+}  // namespace mosaic

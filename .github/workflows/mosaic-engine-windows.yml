@@ -8,10 +8,12 @@ on:
   push:
     paths:
       - "mosaic-engine/**"
+      - "*.ps1"
       - ".github/workflows/mosaic-engine-windows.yml"
   pull_request:
     paths:
       - "mosaic-engine/**"
+      - "*.ps1"
       - ".github/workflows/mosaic-engine-windows.yml"
   workflow_dispatch:
 
@@ -32,6 +34,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      # The install, update and watchdog scripts, read by the PowerShell the venue's PCs run them
+      # with (Windows PowerShell 5.1): a script that doesn't parse would stop updates from working.
+      - name: PowerShell scripts parse
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem .., . -Filter *.ps1 | ForEach-Object {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors)
+            if ($errors) { $bad++; $errors | ForEach-Object { "::error file=$($_.Extent.File),line=$($_.Extent.StartLineNumber)::$($_.Message)" } }
+            else { "ok   $($_.Name)" }
+          }
+          if ($bad) { exit 1 }
 
       - name: Configure (MSVC, no NDI SDK)
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64

@@ -1,0 +1,297 @@
+#include "core/history.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <deque>
+#include <fstream>
+
+using nlohmann::json;
+
+namespace mosaic {
+
+namespace {
+
+constexpr int kKeepEventDays = 60, kKeepVitalsDays = 14;
+
+std::tm localTm(double unixTime) {
+    std::time_t t = static_cast<std::time_t>(unixTime);
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    return tm;
+}
+
+std::string dayOf(double unixTime) {
+    std::tm tm = localTm(unixTime);
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
+    return buf;
+}
+
+std::string num(double v, int decimals = 0) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+    return buf;
+}
+
+std::string lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+
+// A snapshot's list (an empty one if it isn't there), by reference: byKey() points into it.
+const json& listOf(const json& j, const char* key) {
+    static const json none = json::array();
+    return j.is_object() && j.contains(key) && j[key].is_array() ? j[key] : none;
+}
+
+// A list's items by a key ("id", "host", "name"). The list must outlive the result.
+std::map<std::string, const json*> byKey(const json& list, const char* key) {
+    std::map<std::string, const json*> out;
+    if (list.is_array())
+        for (auto& x : list)
+            if (x.is_object()) out[x.value(key, "")] = &x;
+    return out;
+}
+
+// A condition that is on or off: an event when it turns on, and one when it turns off again.
+// On above `on`, off again below `off` (apart, so a value hovering at the line isn't a stream of events).
+void flag(std::vector<json>& out, HistoryState& st, const std::string& key, double value, double on, double off, const std::string& kind,
+          const std::string& where, const std::string& onText, const std::string& offText) {
+    bool was = st.flags.count(key) > 0;
+    if (!was && value >= on) {
+        st.flags.insert(key);
+        out.push_back({{"kind", kind}, {"where", where}, {"text", onText}});
+    } else if (was && value < off) {
+        st.flags.erase(key);
+        out.push_back({{"kind", kind}, {"where", where}, {"text", offText}});
+    }
+}
+
+}  // namespace
+
+std::string localTimeText(double unixTime) {
+    std::tm tm = localTm(unixTime);
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%04d-%02d-%02d %02d:%02d:%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    return buf;
+}
+
+std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& st) {
+    std::vector<json> out;
+    const double now = cur.value("t", 0.0);
+    auto add = [&](const char* kind, const std::string& where, const std::string& text) { out.push_back({{"kind", kind}, {"where", where}, {"text", text}}); };
+
+    // ---- the media server's CPU ----
+    if (cur.contains("cpu")) {
+        double machine = cur["cpu"].value("machine", 0.0);
+        flag(out, st, "cpu", machine, 90, 80, "server", "media server", "the media server's CPU is at " + num(machine) + " %", "the media server's CPU is back to " + num(machine) + " %");
+    }
+
+    // ---- inputs ----
+    auto was = byKey(listOf(prev, "inputs"), "name");
+    for (auto& in : listOf(cur, "inputs")) {
+        std::string name = in.value("name", "");
+        auto p = was.find(name);
+        if (p == was.end()) continue;  // new this time: nothing to compare with
+        const json& before = *p->second;
+        std::string sig = in.value("signal", ""), sigBefore = before.value("signal", "");
+        if (sig != sigBefore && (sig == "lost" || sigBefore == "lost")) add("input", name, sig == "lost" ? name + " lost its signal" : name + " has its signal back");
+        int w = in.value("w", 0), h = in.value("h", 0), w0 = before.value("w", 0), h0 = before.value("h", 0);
+        if (w > 0 && h > 0 && w0 > 0 && h0 > 0 && (w != w0 || h != h0))
+            add("input", name, name + " changed from " + std::to_string(w0) + "x" + std::to_string(h0) + " to " + std::to_string(w) + "x" + std::to_string(h));
+        int64_t dropped = in.value("dropped", int64_t{0}) - before.value("dropped", int64_t{0});
+        if (dropped > 0) add("input", name, name + ": " + std::to_string(dropped) + " frame" + (dropped == 1 ? "" : "s") + " dropped on the way in");
+    }
+
+    // ---- canvases ----
+    auto canvasesBefore = byKey(listOf(prev, "canvases"), "id");
+    for (auto& c : listOf(cur, "canvases")) {
+        std::string id = c.value("id", ""), name = c.value("name", id);
+        auto p = canvasesBefore.find(id);
+        const json* before = p == canvasesBefore.end() ? nullptr : p->second;
+        std::string error = c.value("error", "");
+        if (!error.empty() && (!before || before->value("error", "") != error)) add("canvas", name, name + ": " + error);
+        if (before && c.value("restarts", 0) > before->value("restarts", 0))
+            add("canvas", name, name + " started again after failing (" + std::to_string(c.value("restarts", 0)) + " time" + (c.value("restarts", 0) == 1 ? "" : "s") + " now)");
+        else if (before && c.value("up", 0.0) + 5 < before->value("up", 0.0))
+            add("canvas", name, name + " started again");
+
+        // Behind its frame rate: one event when it starts, one when it's over (how long, how low).
+        double fps = c.value("fps", 0.0), target = c.value("target", 0.0);
+        auto slow = st.slow.find(id);
+        if (target > 0 && c.value("up", 0.0) > 30 && fps < target * 0.9) {
+            if (slow == st.slow.end()) {
+                st.slow[id] = {now, fps};
+                add("canvas", name, name + " is rendering " + num(fps, 1) + " of " + num(target) + " fps");
+            } else {
+                slow->second.lowest = std::min(slow->second.lowest, fps);
+            }
+        } else if (slow != st.slow.end() && fps >= target * 0.95) {
+            add("canvas", name, name + " is back at " + num(fps, 1) + " fps after " + num(now - slow->second.since) + " s (lowest " + num(slow->second.lowest, 1) + ")");
+            st.slow.erase(slow);
+        }
+
+        // How far apart its receiving PCs show the same frame.
+        if (c.contains("syncMs")) {
+            double ms = c.value("syncMs", 0.0);
+            flag(out, st, "sync:" + id, ms, 12, 6, "sync", name, name + ": its receiving PCs show the same frame " + num(ms, 1) + " ms apart",
+                 name + ": its receiving PCs are back within " + num(ms, 1) + " ms of each other");
+        }
+
+        auto outsBefore = byKey(before ? listOf(*before, "outputs") : listOf(json(), "outputs"), "id");
+        int64_t droppedTotal = 0;
+        std::vector<std::string> droppedOn, lostOn, gainedOn;
+        for (auto& o : listOf(c, "outputs")) {
+            auto q = outsBefore.find(o.value("id", ""));
+            if (q == outsBefore.end()) continue;
+            const json& ob = *q->second;
+            std::string oname = o.value("name", o.value("id", ""));
+            if (o.value("kind", "") == "display") {
+                bool open = o.value("open", false), openBefore = ob.value("open", false);
+                if (open != openBefore) add("display", name, open ? name + ": the screen " + oname + " opened" : name + ": the screen " + oname + " closed: " + o.value("error", ""));
+                continue;
+            }
+            int64_t d = o.value("dropped", int64_t{0}) - ob.value("dropped", int64_t{0});
+            if (d > 0) {
+                droppedTotal += d;
+                droppedOn.push_back(oname);
+            }
+            int conn = o.value("conn", -1), connBefore = ob.value("conn", -1);
+            if (conn >= 0 && connBefore >= 0 && conn < connBefore) lostOn.push_back(oname);
+            if (conn >= 0 && connBefore >= 0 && conn > connBefore) gainedOn.push_back(oname);
+        }
+        auto names = [](const std::vector<std::string>& v) {
+            std::string s;
+            for (size_t i = 0; i < v.size() && i < 4; ++i) s += (i ? ", " : "") + v[i];
+            if (v.size() > 4) s += " and " + std::to_string(v.size() - 4) + " more";
+            return s;
+        };
+        if (droppedTotal > 0) add("output", name, name + ": " + std::to_string(droppedTotal) + " frame" + (droppedTotal == 1 ? "" : "s") + " not sent (" + names(droppedOn) + ")");
+        if (!lostOn.empty()) add("output", name, name + ": a receiver stopped taking " + names(lostOn));
+        if (!gainedOn.empty()) add("output", name, name + ": a receiver started taking " + names(gainedOn));
+    }
+
+    // ---- receiving PCs ----
+    auto pcsBefore = byKey(listOf(prev, "receivers"), "host");
+    for (auto& r : listOf(cur, "receivers")) {
+        std::string host = r.value("host", ""), name = r.value("name", host);
+        auto p = pcsBefore.find(host);
+        const json* before = p == pcsBefore.end() ? nullptr : p->second;
+        if (before && r.value("online", false) != before->value("online", false)) add("receiver", name, r.value("online", false) ? name + " is back online" : name + " went offline");
+        if (before && !r.value("version", "").empty() && !before->value("version", "").empty() && r.value("version", "") != before->value("version", ""))
+            add("receiver", name, name + " went from version " + before->value("version", "") + " to " + r.value("version", ""));
+        if (!r.value("online", false)) continue;
+        flag(out, st, "hot:" + host, r.value("gpuTempC", 0.0), 85, 78, "receiver", name, name + "'s GPU is at " + num(r.value("gpuTempC", 0.0)) + " °C",
+             name + "'s GPU is back down to " + num(r.value("gpuTempC", 0.0)) + " °C");
+        double spread = r.value("spreadMs", 0.0);
+        flag(out, st, "spread:" + host, spread, 8, 4, "sync", name, name + "'s screens show the same frame " + num(spread, 1) + " ms apart",
+             name + "'s screens are back within " + num(spread, 1) + " ms of each other");
+        // Its freezes, oldest first. It reports its last few each time: the ones not seen before.
+        json freezes = r.value("freezes", json::array());
+        for (auto it = freezes.rbegin(); it != freezes.rend(); ++it) {
+            std::string at = it->value("at", ""), detail = it->value("detail", "");
+            if (!st.seenFreezes.insert(host + "|" + at + "|" + detail).second) continue;
+            out.push_back({{"kind", "freeze"}, {"where", name}, {"text", name + ": " + detail}, {"cause", it->value("cause", "")}, {"ms", it->value("ms", 0.0)},
+                           {"host", host}, {"seenAt", at}, {"detail", detail}});
+        }
+    }
+    return out;
+}
+
+History::History(std::filesystem::path dir) : dir_(std::move(dir)) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir_, ec);
+    // The freezes already written (the last days' files): a receiver reports its last few again
+    // after the engine starts, and those are not new.
+    std::vector<std::filesystem::path> files;
+    for (auto& e : std::filesystem::directory_iterator(dir_, ec))
+        if (e.path().filename().string().rfind("events-", 0) == 0) files.push_back(e.path());
+    std::sort(files.begin(), files.end());
+    for (size_t i = files.size() > 3 ? files.size() - 3 : 0; i < files.size(); ++i) {
+        std::ifstream f(files[i]);
+        std::string line;
+        while (std::getline(f, line)) {
+            json j = json::parse(line, nullptr, false);
+            if (j.is_object() && j.value("kind", "") == "freeze" && j.contains("host")) state_.seenFreezes.insert(j.value("host", "") + "|" + j.value("seenAt", "") + "|" + j.value("detail", ""));
+        }
+    }
+}
+
+void History::append(const std::string& kind, double unixTime, const json& line) {
+    std::ofstream f(dir_ / (kind + "-" + dayOf(unixTime) + ".jsonl"), std::ios::app);
+    f << line.dump(-1, ' ', false, json::error_handler_t::replace) << "\n";
+}
+
+void History::prune() {
+    std::error_code ec;
+    auto now = std::filesystem::file_time_type::clock::now();
+    for (auto& e : std::filesystem::directory_iterator(dir_, ec)) {
+        std::string name = e.path().filename().string();
+        int keep = name.rfind("events-", 0) == 0 ? kKeepEventDays : name.rfind("vitals-", 0) == 0 ? kKeepVitalsDays : 0;
+        if (keep && now - e.last_write_time(ec) > std::chrono::hours(24 * keep)) std::filesystem::remove(e.path(), ec);
+    }
+}
+
+void History::sample(const json& snapshot, int vitalsEvery) {
+    std::lock_guard l(m_);
+    double t = snapshot.value("t", 0.0);
+    for (auto& e : deriveEvents(prev_, snapshot, state_)) {
+        json line = {{"t", std::round(t)}, {"at", localTimeText(t)}};
+        line.update(e);
+        append("events", t, line);
+    }
+    if (samples_++ % std::max(1, vitalsEvery) == 0) {
+        json vitals = snapshot;
+        vitals["at"] = localTimeText(t);
+        if (vitals.contains("receivers"))
+            for (auto& r : vitals["receivers"]) r.erase("freezes");  // they're events
+        append("vitals", t, vitals);
+    }
+    prev_ = snapshot;
+    if (std::string day = dayOf(t); day != prunedDay_) {
+        prunedDay_ = day;
+        prune();
+    }
+}
+
+void History::event(const std::string& kind, const std::string& where, const std::string& text, double unixTime) {
+    std::lock_guard l(m_);
+    append("events", unixTime, {{"t", std::round(unixTime)}, {"at", localTimeText(unixTime)}, {"kind", kind}, {"where", where}, {"text", text}});
+}
+
+json History::read(const std::string& kind, const std::string& day, int tail, const std::string& contains) const {
+    std::lock_guard l(m_);
+    const std::string prefix = (kind == "vitals" ? "vitals" : "events") + std::string("-");
+    std::vector<std::string> days;
+    std::error_code ec;
+    for (auto& e : std::filesystem::directory_iterator(dir_, ec)) {
+        std::string name = e.path().filename().string();
+        if (name.rfind(prefix, 0) == 0 && name.size() == prefix.size() + 16) days.push_back(name.substr(prefix.size(), 10));
+    }
+    std::sort(days.begin(), days.end());
+    std::string want = day.empty() ? (days.empty() ? "" : days.back()) : day;
+    json lines = json::array();
+    if (std::find(days.begin(), days.end(), want) != days.end()) {  // only a day that's listed: never a path from the request
+        std::ifstream f(dir_ / (prefix + want + ".jsonl"));
+        std::deque<json> last;
+        std::string line, needle = lower(contains);
+        size_t keep = static_cast<size_t>(std::clamp(tail, 1, 20000));
+        while (std::getline(f, line)) {
+            if (!needle.empty() && lower(line).find(needle) == std::string::npos) continue;
+            json j = json::parse(line, nullptr, false);
+            if (!j.is_object()) continue;
+            last.push_back(std::move(j));
+            if (last.size() > keep) last.pop_front();
+        }
+        for (auto& j : last) lines.push_back(std::move(j));
+    }
+    return {{"kind", kind == "vitals" ? "vitals" : "events"}, {"days", days}, {"day", want}, {"lines", lines}};
+}
+
+}  // namespace mosaic
