@@ -21,6 +21,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1218,10 +1219,22 @@ def app_version():
         return ""
 
 
+UPDATE_GIVE_UP_SECONDS = 600  # an update still "busy" after this long is taken to be stuck
+
+
 def handle_update_request(request):
     """The engine asks every receiving PC to update (request id). Each id is acted on once."""
-    if not request or update_state["busy"]:
+    if not request:
         return
+    if update_state["busy"]:
+        # A pull that never came back used to leave this PC "updating" for good, deaf to every
+        # later request until its dashboard was restarted by hand.
+        if time.time() - update_state.get("since", 0) < UPDATE_GIVE_UP_SECONDS:
+            return
+        set_update_result("failed", "the last update never finished (stuck for over %d minutes); trying again" % (UPDATE_GIVE_UP_SECONDS // 60))
+    elif (cfg("update_result") or {}).get("state") == "updating":
+        # Left from a dashboard that stopped in the middle of an update: nothing is updating now.
+        set_update_result("failed", "the update was cut short (the dashboard restarted during it)")
     rid = int(request.get("id") or 0)
     if rid <= int(cfg("update_id") or 0):
         return
@@ -1229,7 +1242,35 @@ def handle_update_request(request):
         config["update_id"] = rid
     save_config()
     update_state["busy"] = True
+    update_state["since"] = time.time()
     run_in_background(self_update)
+
+
+def run_quietly(command, timeout):
+    """Runs a command that must never wait for a person: (exit code, its output), or (None, why)
+    if it didn't run or didn't finish in time. Nothing can be typed into it, git is told not to
+    ask for anything, and on a timeout the whole process tree is ended (git starts helpers that
+    would otherwise live on and keep this waiting)."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never", GIT_ASKPASS="echo", SSH_ASKPASS="echo")
+    with tempfile.TemporaryFile() as out:
+        try:
+            proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env,
+                                    creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
+        except OSError as exc:
+            return None, "it couldn't be started (%s)" % exc
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if IS_WINDOWS:
+                try:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=20, creationflags=CREATE_NO_WINDOW)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
+            proc.kill()
+            return None, "it didn't finish in %d seconds" % timeout
+        out.seek(0)
+        return code, out.read().decode("utf-8", "replace")
 
 
 def self_update():
@@ -1237,15 +1278,13 @@ def self_update():
     Receiver isn't touched here: it comes from the engine once the media server has rebuilt."""
     before = app_version()
     set_update_result("updating", "getting the latest version")
-    try:
-        r = subprocess.run(["git", "-C", str(BASE_DIR), "pull", "--ff-only", "--autostash"], capture_output=True, text=True,
-                           timeout=180, creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        set_update_result("failed", "git pull didn't run (%s)" % exc)
+    code, output = run_quietly(["git", "-C", str(BASE_DIR), "pull", "--ff-only", "--autostash"], timeout=180)
+    if code is None:
+        set_update_result("failed", "git pull: %s" % output)
         return
-    if r.returncode != 0:
-        lines = (r.stderr or r.stdout or "").strip().splitlines()
-        set_update_result("failed", "git pull failed: %s" % (lines[-1] if lines else "exit code %d" % r.returncode))
+    if code != 0:
+        lines = output.strip().splitlines()
+        set_update_result("failed", "git pull failed: %s" % (lines[-1] if lines else "exit code %d" % code))
         return
     after = app_version()
     if after == before:
