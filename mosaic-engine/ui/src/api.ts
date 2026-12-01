@@ -27,6 +27,8 @@ export interface AudioInfo {
   inputs?: { id: string; name: string; channels: number; rate: number }[]; // sound inputs (capture card audio): source "input:<id>"
   inputsError?: string;
   ndiSources: string[];
+  // The other canvases' sound outputs (each canvas plays its own, into the same sound devices).
+  elsewhere?: { canvas: string; name: string; audioOutputs: AudioOutput[] }[];
   outputs: {
     id: string;
     device: string;
@@ -502,13 +504,13 @@ export function storeKey(key: string) {
 // Raised when a change is refused for lack of a PIN; the app then asks for one.
 export class LockedError extends Error {}
 
-async function call<T>(method: string, path: string, body?: unknown, raw?: Blob): Promise<T> {
+async function call<T>(method: string, path: string, body?: unknown, raw?: Blob, onCanvas?: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (raw) headers["Content-Type"] = raw.type || "application/octet-stream";
   const key = storedKey();
   if (key) headers["X-Api-Key"] = key;
-  if (canvasId) headers["X-Mosaic-Canvas"] = canvasId;
+  if (onCanvas || canvasId) headers["X-Mosaic-Canvas"] = onCanvas || canvasId;
   const res = await fetch(path, {
     method,
     headers,
@@ -567,6 +569,8 @@ export const api = {
   deleteMedia: (name: string) => call("DELETE", `/api/media/${encodeURIComponent(name)}`),
   layout: () => call<Layout>("GET", "/api/layout"),
   putLayout: (patch: Partial<Layout>) => call<Layout>("PUT", "/api/layout", patch),
+  // The same, on another canvas than the one being edited.
+  putLayoutOn: (canvas: string, patch: Partial<Layout>) => call<Layout>("PUT", "/api/layout", patch, undefined, canvas),
   layouts: () => call<{ layouts: LayoutSummary[] }>("GET", "/api/layouts").then((r) => r.layouts),
   canvases: () => call<{ canvases: CanvasInfo[]; current: string; problems: string[] }>("GET", "/api/canvases"),
   addCanvas: (body: { name: string } | { layout: string }) => call<{ id: string; layout: string; problems: string[] }>("POST", "/api/canvases", body),

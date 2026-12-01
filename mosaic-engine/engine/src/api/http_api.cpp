@@ -1891,6 +1891,16 @@ struct HttpApi::Impl {
             out["inputs"] = inputs;
             out["inputsError"] = inError;
             out["ndiSources"] = eng().discoveredNdiSources();
+            // The other canvases' sound outputs: every canvas plays its own, into the same sound
+            // devices, so one left on elsewhere is heard mixed in with this canvas's.
+            json elsewhere = json::array();
+            std::string current = store.currentCanvas();
+            for (auto& [id, run] : canvases.all()) {
+                auto l = store.snapshot(id);
+                if (id == current || !l || l->audioOutputs.empty()) continue;
+                elsewhere.push_back({{"canvas", id}, {"name", l->name.empty() ? l->id : l->name}, {"audioOutputs", l->audioOutputs}});
+            }
+            out["elsewhere"] = elsewhere;
             sendJson(res, out);
         }));
 

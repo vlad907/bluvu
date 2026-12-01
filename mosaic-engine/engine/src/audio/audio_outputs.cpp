@@ -73,8 +73,11 @@ AudioOutputs::~AudioOutputs() {
     sources_.clear();
 }
 
+// Never less than kMinDelayMs: sound arrives in blocks a moment after it was made, so an output
+// asked to play with no delay at all would find nothing to play yet and stay silent.
+static constexpr double kMinDelayMs = 80.0;
 static double effectiveDelayMs(const AudioOutputConfig& c, double wallDelayMs) {
-    return std::clamp(c.matchWall ? wallDelayMs + c.delayMs : c.delayMs, 0.0, 5000.0);
+    return std::clamp(c.matchWall ? wallDelayMs + c.delayMs : c.delayMs, kMinDelayMs, 5000.0);
 }
 
 void AudioOutputs::configure(const std::vector<AudioOutputConfig>& outputs, double wallDelayMs) {

@@ -51,6 +51,22 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
   };
   const inputs = info?.inputs ?? [];
 
+  // What the other canvases play. Every canvas has its own sound outputs and they all play into
+  // the same sound devices, so one left on elsewhere is heard mixed in with this canvas's.
+  const defaultDevice = info?.devices.find((d) => d.default)?.id ?? "";
+  const deviceOf = (o: AudioOutput) => o.device || defaultDevice;
+  const jacks = (o: AudioOutput) => (o.monoChannel ? [o.monoChannel] : [o.channelPair * 2 + 1, o.channelPair * 2 + 2]);
+  const jacksText = (o: AudioOutput) => (o.monoChannel ? `output ${o.monoChannel} (mono)` : `outputs ${o.channelPair * 2 + 1}-${o.channelPair * 2 + 2}`);
+  const deviceName = (o: AudioOutput) => info?.devices.find((d) => d.id === deviceOf(o))?.name || o.deviceName || "the default device";
+  const others = (info?.elsewhere ?? []).flatMap((c) => c.audioOutputs.filter((o) => o.enabled && o.source).map((o) => ({ c, o })));
+  const clashes = (mine: AudioOutput) =>
+    mine.enabled ? others.filter(({ o }) => deviceOf(o) === deviceOf(mine) && jacks(o).some((j) => jacks(mine).includes(j))) : [];
+  const turnOff = (canvas: string, list: AudioOutput[], id: string) =>
+    api
+      .putLayoutOn(canvas, { audioOutputs: list.map((o) => (o.id === id ? { ...o, enabled: false } : o)) })
+      .then(onChanged)
+      .catch(onError);
+
   return (
     <section className="list">
       <div className="list-head">
@@ -83,11 +99,34 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
         processing on top: clap in front of the wall and adjust the trim until sound and picture line up.
       </small>
       {info?.devicesError && <small className="warn">{info.devicesError}</small>}
+      {others.length > 0 && (
+        <div className="audio-output">
+          <small className="muted">Other canvases are playing sound too (every canvas has its own outputs, into the same sound devices):</small>
+          {others.map(({ c, o }) => {
+            const mixed = outputs.some((mine) => clashes(mine).some((x) => x.o === o));
+            return (
+              <div className="audio-row" key={`${c.canvas}-${o.id}`}>
+                <small className={mixed ? "warn" : "muted"} style={{ flex: 1, whiteSpace: "normal", overflow: "visible" }}>
+                  {c.name}: {label(o.source)} on {deviceName(o)}, {jacksText(o)}
+                  {mixed ? " (mixed in with an output here)" : ""}
+                </small>
+                <button className="ghost" title={`Turn off "${o.name}" on the canvas "${c.name}"`} onClick={() => turnOff(c.canvas, c.audioOutputs, o.id)}>
+                  Turn off
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {outputs.map((o) => {
         const st = info?.outputs.find((s) => s.id === o.id);
         const dev = info?.devices.find((d) => d.id === o.device);
         const pairs = Math.max(1, Math.floor((dev?.channels ?? 2) / 2));
-        const problem = st?.error || st?.sourceError;
+        const mixedWith = clashes(o);
+        const problem =
+          st?.error ||
+          st?.sourceError ||
+          (mixedWith.length ? `mixed with ${mixedWith.map(({ c }) => c.name).join(" and ")}: the same ${o.monoChannel ? "output" : "outputs"} of this device` : "");
         return (
           <div className="audio-output" key={o.id}>
             <div className="audio-row">
