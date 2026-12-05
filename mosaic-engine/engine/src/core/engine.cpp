@@ -767,6 +767,17 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
         if (it->second.pausedAt >= 0) it->second.pausedAt = 0;
         if (it->second.offAt >= 0) it->second.offAt = 0;
     }
+    // Several layers showing the same stream on this canvas (one box in two tiles): the first copies
+    // each frame to the GPU and the others draw its texture. A 4K60 stream is a gigabyte a second
+    // to copy, and four tiles of two such streams took a 60 fps canvas down to 25.
+    std::map<std::string, std::string> firstWith;  // stream -> the layer that copies it
+    std::map<std::string, std::string> follows;    // layer -> the layer whose textures it draws
+    for (auto& [id, s] : sources_) {
+        const bool ndi = s.cfg.type == SourceType::Ndi;
+        if (!s.rx || !needed.count(id) || (!ndi && s.cfg.type != SourceType::Capture)) continue;
+        auto [it, first] = firstWith.emplace(ndi ? "n:" + s.cfg.ndiName : "c:" + s.cfg.device, id);
+        if (!first) follows[id] = it->second;
+    }
     json status = json::array();
     for (auto& [id, s] : sources_) {
         json st = {{"id", id}, {"type", toString(s.cfg.type)}, {"width", s.w}, {"height", s.h}};
@@ -794,11 +805,27 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                 st["signal"] = s.signalLost ? "lost" : "ok";
                 if (s.signalLost && fallbackFor(layout, s.cfg)) st["showing"] = "fallback image";
             } else {
+                const bool follower = follows.count(id) > 0;
+                if (s.borrowed && !follower) {
+                    // On its own again: the textures it drew were never its own. The newest frame
+                    // once more, into textures of its own.
+                    for (TexId& t : s.tex) t = 0;
+                    s.w = s.h = s.current = 0;
+                    s.hasFrame = s.borrowed = false;
+                    s.rx->takeAgain();
+                } else if (follower && !s.borrowed) {
+                    for (int i = 0; i < s.texCount; ++i) renderer_.destroyTexture(s.tex[i]), s.tex[i] = 0;
+                    for (TexId& t : s.packed)
+                        if (t) renderer_.destroyTexture(t), t = 0;
+                    s.texCount = 0;
+                    s.hasFrame = false;  // until the pass below gives it the other layer's
+                }
                 InputFrame f;
-                if (s.rx->acquireLatest(f) && !needed.count(id)) {
-                    // Not on screen (switched off, covered, or off the canvas): the frame is taken so
-                    // the signal stays known, but not copied to the GPU. Every canvas has every input
-                    // in its list, and copying them all cost each one gigabytes a second.
+                if (s.rx->acquireLatest(f) && (follower || !needed.count(id))) {
+                    // Not on screen (switched off, covered, or off the canvas), or another layer
+                    // copies this stream: the frame is taken so the signal stays known, but not
+                    // copied to the GPU. Every canvas has every input in its list, and copying
+                    // them all cost each one gigabytes a second.
                     s.seenW = f.width;
                     s.seenH = f.height;
                     s.rx->release(f);
@@ -834,6 +861,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     s.seenH = f.height;
                     s.rx->release(f);
                     s.hasFrame = true;
+                    inputBytes_ += static_cast<uint64_t>(f.stride) * static_cast<uint64_t>(f.height);
                     s.gotFrame = true;
                     s.lastFrameAt = now;
                 }
@@ -847,6 +875,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                 st["framesDropped"] = s.rx->framesDropped();
                 st["width"] = s.seenW;
                 st["height"] = s.seenH;
+                if (follower) st["sharedWith"] = follows[id];
             }
         } else if (s.cfg.type == SourceType::Video) {
             if (!s.video && !s.cfg.playlist.empty() && plainName(s.cfg.playlist) && now - s.playlistTried > std::chrono::seconds(2)) {
@@ -964,6 +993,16 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
             st["status"] = "ok";
         }
         status.push_back(st);
+    }
+    for (auto& [id, first] : follows) {
+        SourceState& s = sources_.at(id);
+        const SourceState& from = sources_.at(first);
+        for (int i = 0; i < 3; ++i) s.tex[i] = from.tex[i];
+        s.current = from.current;
+        s.w = from.w;
+        s.h = from.h;
+        s.hasFrame = from.hasFrame;
+        s.borrowed = true;
     }
     std::lock_guard l(statusMutex_);
     sourceStatus_ = std::move(status);
@@ -1490,6 +1529,7 @@ json Engine::metrics() {
               {"lateFrames", lateFrames_.load()},
               {"unpacedWaits", unpacedWaits_.load()},
               {"directFrames", directFrames_.load()},
+              {"inputCopiedMB", static_cast<double>(inputBytes_.load()) / 1e6},
               {"ndi", ndi_ ? ndi_->version() : "unavailable"},
               {"layout", layout->id},
               {"uptimeSec", std::chrono::duration<double>(Clock::now() - start_).count()}}},

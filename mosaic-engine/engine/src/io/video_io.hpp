@@ -55,6 +55,8 @@ public:
     // Older frames are discarded by the receiver (bounded, latest-wins).
     virtual bool acquireLatest(InputFrame& out) = 0;
     virtual void release(InputFrame& frame) = 0;
+    // The newest frame is handed out once more by the next acquireLatest(), though it was taken before.
+    virtual void takeAgain() {}
     virtual bool connected() const = 0;      // a frame arrived in the last second
     virtual double inputFps() const = 0;
     virtual uint64_t framesReceived() const = 0;

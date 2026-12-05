@@ -112,6 +112,7 @@ public:
         std::lock_guard l(s_->m);
         --s_->viewers;
     }
+    void takeAgain() override { seen_ = 0; }
     bool acquireLatest(InputFrame& out) override {
         std::shared_ptr<std::vector<uint8_t>> f;
         int w, h;

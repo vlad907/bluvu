@@ -982,6 +982,49 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(1.5)
         b = sent()
         check(all(b[i] > a[i] for i in a), "and sends frames on it")
+
+        # Tiles showing the same stream: the stream is copied to the GPU once, not once a tile.
+        # (Four tiles of two 4K Apple TV streams took a 60 fps canvas to 25 fps at the venue.)
+        print("several tiles showing one stream:", flush=True)
+        tiles = {}
+        for name, letter, x, y in (("a1", "A", 0, 0), ("a2", "A", 960, 0), ("b1", "B", 0, 540), ("b2", "B", 960, 540)):
+            tiles[name] = call("POST", "/api/sources", {"name": name, "type": "ndi", "ndiName": f"TEST ({letter})", "rect": {"x": x, "y": y, "w": 960, "h": 540}})["id"]
+        at = {"a1": (480, 270), "a2": (1440, 270), "b1": (480, 810), "b2": (1440, 810)}
+        status = lambda: {x["id"]: x["status"] for x in json.loads(get("/api/sources")[1])["sources"]}
+        shown = lambda: {n: pixel(frame("out-1"), *at[n]) for n in at}
+        grey = lambda p: max(p) - min(p) <= 12 and 20 < p[0] < 200
+        pause(1.0, 20)
+        px, st = shown(), status()
+        check(all(grey(px[n]) for n in px) and close(px["a1"], px["a2"], 6) and close(px["b1"], px["b2"], 6) and px["b1"][0] - px["a1"][0] > 20,
+              f"each tile shows its stream, and tiles of one stream match ({px})")
+        shared = {n: st[tiles[n]].get("sharedWith") for n in tiles}
+        check(sorted(v is not None for v in (shared["a1"], shared["a2"])) == [False, True] and sorted(v is not None for v in (shared["b1"], shared["b2"])) == [False, True],
+              f"one tile of each stream copies it and the other draws the same picture ({shared})")
+        copied = lambda: (json.loads(get("/api/metrics")[1])["engine"]["inputCopiedMB"], frame_id())
+        m0, f0 = copied()
+        pause(1.0, 20)
+        m1, f1 = copied()
+        per = (m1 - m0) / max(1, f1 - f0)
+        check(per <= 2 * 16.6 * 1.1, f"two streams' worth is copied each frame, not four ({per:.1f} MB a frame; one 4K frame is 16.6 MB)")
+        # The tile that was copying goes away: the other carries on with the picture by itself.
+        first = next(n for n in ("a1", "a2") if shared[n] is None)
+        other = "a2" if first == "a1" else "a1"
+        call("DELETE", f"/api/sources/{tiles[first]}")
+        pause(0.5, 12)
+        px, st = shown(), status()
+        check(grey(px[other]) and close(px[other], px["b1"], 255) and px["b1"][0] - px[other][0] > 20 and "sharedWith" not in st[tiles[other]],
+              f"when the copying tile is removed, the other keeps showing the stream on its own ({px[other]}, {st[tiles[other]]})")
+        call("PATCH", f"/api/sources/{tiles['b1']}", {"enabled": False})
+        pause(0.5, 12)
+        px, st = shown(), status()
+        check(grey(px["b2"]) and "sharedWith" not in st[tiles["b2"]], f"and when one is switched off, the other still shows it ({px['b2']}, {st[tiles['b2']]})")
+        call("PATCH", f"/api/sources/{tiles['b1']}", {"enabled": True})
+        pause(0.5, 12)
+        px = shown()
+        check(grey(px["b1"]) and close(px["b1"], px["b2"], 6), f"switched on again, both show it ({px['b1']}, {px['b2']})")
+        for n in tiles:
+            if n != first:
+                call("DELETE", f"/api/sources/{tiles[n]}")
     finally:
         proc.terminate()
         try:

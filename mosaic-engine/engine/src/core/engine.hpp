@@ -87,6 +87,9 @@ private:
         std::string error;             // image: why it couldn't be loaded
         Clock::time_point createdAt = Clock::now(), lastFrameAt;  // NDI: for spotting a lost signal
         bool signalLost = false;
+        // Its textures are another layer's: one showing the same stream on this canvas, which copies each
+        // frame to the GPU once for all of them. Never destroyed or written through this layer.
+        bool borrowed = false;
         std::unique_ptr<NdiReceiver> rx;
         // Video files: the decoder, and the playback clock (paused = position held).
         std::unique_ptr<VideoFileDecoder> video;
@@ -236,6 +239,7 @@ private:
     RateMeter renderRate_;
     Ewma encodeMs_, waitMs_, gpuMs_, frameMs_, jitterMs_;
     std::atomic<uint64_t> frameId_{0}, lateFrames_{0}, directFrames_{0};
+    std::atomic<uint64_t> inputBytes_{0};  // bytes of input frames copied to the GPU since the start
     std::atomic<uint64_t> unpacedWaits_{0};  // frames the clock paced because the monitor's refresh wait answered at once
     // NDI outputs whose sender couldn't be created (the name still held by a stream being
     // closed) are tried again every few seconds instead of staying silent.

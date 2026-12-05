@@ -216,6 +216,8 @@ public:
         f.opaque = nullptr;
     }
 
+    void takeAgain() override { taken_ = 0; }
+
     bool connected() const override { return s_->connected(); }
     double inputFps() const override { return s_->inputFps(); }
     uint64_t framesReceived() const override { return s_->framesReceived(); }
