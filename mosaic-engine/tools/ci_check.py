@@ -1025,6 +1025,27 @@ with tempfile.TemporaryDirectory() as tmp:
         for n in tiles:
             if n != first:
                 call("DELETE", f"/api/sources/{tiles[n]}")
+
+        # Nobody watching: no receiver on any stream (this test NDI system has none), no screen,
+        # nobody asking for a picture. The canvas drops to a few frames a second, and is back
+        # at full rate as soon as a picture is asked for.
+        print("a canvas nobody is watching idles:", flush=True)
+        eng = lambda: json.loads(get("/api/metrics")[1])["engine"]
+        went = wait_for(lambda: eng().get("idle"), timeout=40, every=1.0)
+        check(went, "with no receiver connected and no picture asked for, it goes idle")
+        a, t0 = eng()["frameId"], time.time()
+        time.sleep(4)
+        b, dt = eng()["frameId"], time.time() - t0
+        check(0 < (b - a) / dt <= 6, f"idle, it renders a few frames a second, not {layout['frameRate']:.0f} ({(b - a) / dt:.1f} a second)")
+        s0 = sent()
+        time.sleep(1.5)
+        check(all(sent()[i] > s0[i] for i in s0), "and its streams keep sending, so a receiver can connect")
+        frame("out-1")
+        check(not eng().get("idle"), "a picture asked for wakes it")
+        a, t0 = eng()["frameId"], time.time()
+        time.sleep(2)
+        rate = (eng()["frameId"] - a) / (time.time() - t0)
+        check(rate > min(layout["frameRate"], 8) * 0.7, f"and it renders at its full rate again ({rate:.1f} a second)")
     finally:
         proc.terminate()
         try:

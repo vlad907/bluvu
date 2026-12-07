@@ -125,7 +125,11 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
         // Behind its frame rate: one event when it starts, one when it's over (how long, how low).
         double fps = c.value("fps", 0.0), target = c.value("target", 0.0);
         auto slow = st.slow.find(id);
-        if (target > 0 && c.value("up", 0.0) > 30 && fps < target * 0.9) {
+        // Idle (nobody watching: a few frames a second on purpose) or just out of it: not "behind".
+        const bool idling = c.value("idle", false) || (before && before->value("idle", false));
+        if (idling) {
+            if (slow != st.slow.end()) st.slow.erase(slow);
+        } else if (target > 0 && c.value("up", 0.0) > 30 && fps < target * 0.9) {
             if (slow == st.slow.end()) {
                 st.slow[id] = {now, fps};
                 add("canvas", name, name + " is rendering " + num(fps, 1) + " of " + num(target) + " fps");

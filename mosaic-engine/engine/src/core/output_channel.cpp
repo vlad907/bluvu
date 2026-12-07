@@ -193,6 +193,11 @@ OutputMetrics OutputChannel::metrics() {
     return m;
 }
 
+int OutputChannel::connections() {
+    std::lock_guard l(sinkMutex_);
+    return sink_->connections();
+}
+
 bool OutputChannel::snapshot(std::vector<uint8_t>& bgra, int& w, int& h, uint64_t& frameId, int timeoutMs) {
     std::unique_lock l(snapMutex_);
     snapWanted_ = true;

@@ -683,6 +683,7 @@ struct HttpApi::Impl {
                 c["up"] = std::round(e.value("uptimeSec", 0.0));
                 c["fps"] = std::round(e.value("renderFps", 0.0) * 10) / 10;
                 c["target"] = e.value("targetFps", 0.0);
+                if (e.value("idle", false)) c["idle"] = true;
                 c["gpuMs"] = std::round(e.value("gpuMs", 0.0) * 10) / 10;
                 c["late"] = e.value("lateFrames", 0);
                 json outs = json::array();

@@ -132,6 +132,8 @@ public:
     void destroyGpuResources();
 
     OutputMetrics metrics();
+    // Receivers connected to its stream now (-1 = the sink can't tell).
+    int connections();
     // Copy of the next frame sent, in its wire format (tightly packed). Blocks up to timeoutMs.
     bool snapshot(std::vector<uint8_t>& data, int& w, int& h, uint64_t& frameId, int timeoutMs);
 

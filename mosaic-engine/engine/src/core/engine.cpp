@@ -163,6 +163,7 @@ void Engine::stop() {
 }
 
 bool Engine::captureForTransition(int ms, Rect region) {
+    wanted();
     std::unique_lock l(transitionMutex_);
     transitionRequestMs_ = std::clamp(ms, 1, 10000);
     transitionRequestRect_ = region;
@@ -205,6 +206,32 @@ std::string Engine::failure() const {
     return failure_;
 }
 
+constexpr double kIdleFps = 4;
+constexpr auto kIdleAfter = std::chrono::seconds(15);
+
+void Engine::wanted() { wantedUntil_ = (Clock::now() + std::chrono::seconds(5)).time_since_epoch().count(); }
+
+// Is anyone watching this canvas? A screen that is open, a receiver connected to one of its
+// streams, or a picture asked for a moment ago. A sink that can't count its receivers counts
+// as watched. (Render thread; looks at the streams four times a second.)
+bool Engine::watchedNow(const Layout& layout) {
+    auto now = Clock::now();
+    if (now.time_since_epoch().count() < wantedUntil_.load() || fadeMs_ > 0) return watched_ = true;
+    if (now - watchChecked_ < std::chrono::milliseconds(250)) return watched_;
+    watchChecked_ = now;
+    bool watched = false;
+    for (auto& [oid, d] : displays_)
+        if (d.id) watched = true;
+    if (!watched) {
+        std::lock_guard l(channelsMutex_);
+        for (auto& [id, ch] : channels_) {
+            const OutputConfig* o = layout.findOutput(id);
+            if (o && o->enabled && ch->connections() != 0) watched = true;
+        }
+    }
+    return watched_ = watched;
+}
+
 void Engine::run() {
     raiseThreadPriority(ThreadRole::Render);
     PreciseSleeper sleeper;
@@ -224,8 +251,15 @@ void Engine::run() {
         if (layout != applied_) {
             applied_ = layout;
             reconcile(*layout);
+            wanted();  // a change: at full rate while whoever made it looks at the result
         }
-        auto interval = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / layout->frameRate));
+        if (watchedNow(*layout)) watchedAt_ = Clock::now();
+        const bool idle = Clock::now() - watchedAt_ > kIdleAfter;
+        if (idle != idle_) {
+            idle_ = idle;
+            next = Clock::now();
+        }
+        auto interval = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / (idle ? kIdleFps : layout->frameRate)));
         if (frameId_ % 120 == 0) syncDisplays(*layout, true);  // monitors that weren't there: try again
         if (ndi_ && Clock::now() >= senderRetryAt_) retrySenders();
 
@@ -240,7 +274,7 @@ void Engine::run() {
                 break;
             }
         bool paced = false;
-        if (pace && paceHz > 0) {
+        if (pace && paceHz > 0 && !idle) {
             int perFrame = std::max(1, static_cast<int>(std::lround(paceHz / layout->frameRate)));
             paced = true;
             for (int i = 0; i < perFrame && paced; ++i) paced = renderer_.waitDisplayVBlank(pace);
@@ -255,7 +289,11 @@ void Engine::run() {
             }
             if (paced) targetFps_ = paceHz / perFrame;
         }
-        if (!paced) {
+        if (!paced && idle) {
+            // In short steps: a picture asked for, or a receiver connecting, ends the wait.
+            targetFps_ = kIdleFps;
+            while (running_ && Clock::now() < next && !watchedNow(*layout)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } else if (!paced) {
             targetFps_ = layout->frameRate;
             sleeper.sleepUntil(next);
         }
@@ -1529,6 +1567,7 @@ json Engine::metrics() {
               {"lateFrames", lateFrames_.load()},
               {"unpacedWaits", unpacedWaits_.load()},
               {"directFrames", directFrames_.load()},
+              {"idle", idle_.load()},
               {"inputCopiedMB", static_cast<double>(inputBytes_.load()) / 1e6},
               {"ndi", ndi_ ? ndi_->version() : "unavailable"},
               {"layout", layout->id},
@@ -1546,6 +1585,7 @@ json Engine::sourceStatus() {
 std::vector<std::string> Engine::discoveredNdiSources() { return ndi_ ? ndi_->discoveredSources() : std::vector<std::string>{}; }
 
 bool Engine::previewJpeg(const std::string& target, std::string& jpeg) {
+    wanted();
     {
         std::lock_guard l(previewReqMutex_);
         previewRequests_[target] = Clock::now();
@@ -1584,6 +1624,7 @@ bool Engine::snapshotBgra(const std::string& outputId, std::vector<uint8_t>& bgr
         ch = it->second;
     }
     std::vector<uint8_t> data;
+    wanted();
     if (!ch->snapshot(data, w, h, frameId, 1000)) return false;
     if (ch->uyvy) decodeUyvyToBgra(data.data(), w, h, w * 2, bgra);
     else bgra.swap(data);
