@@ -206,6 +206,22 @@ std::string Engine::failure() const {
     return failure_;
 }
 
+// A UYVY frame at half its width and height, each pixel the mean of the four it replaces (what
+// the GPU's own filtering gives at half size). w a multiple of 4, h even. Rows may go to any pitch.
+static void halveUyvy(const uint8_t* src, int stride, int w, int h, uint8_t* dst, int dstPitch) {
+    for (int y = 0; y < h / 2; ++y) {
+        const uint8_t* a = src + static_cast<size_t>(2 * y) * stride;
+        const uint8_t* b = a + stride;
+        uint8_t* o = dst + static_cast<size_t>(y) * dstPitch;
+        for (int x = 0; x < w / 4; ++x, a += 8, b += 8, o += 4) {
+            o[0] = static_cast<uint8_t>((a[0] + a[4] + b[0] + b[4] + 2) >> 2);
+            o[1] = static_cast<uint8_t>((a[1] + a[3] + b[1] + b[3] + 2) >> 2);
+            o[2] = static_cast<uint8_t>((a[2] + a[6] + b[2] + b[6] + 2) >> 2);
+            o[3] = static_cast<uint8_t>((a[5] + a[7] + b[5] + b[7] + 2) >> 2);
+        }
+    }
+}
+
 constexpr double kIdleFps = 4;
 constexpr auto kIdleAfter = std::chrono::seconds(15);
 
@@ -816,6 +832,45 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
         auto [it, first] = firstWith.emplace(ndi ? "n:" + s.cfg.ndiName : "c:" + s.cfg.device, id);
         if (!first) follows[id] = it->second;
     }
+    // How large each stream is shown, as a share of its own size: the largest of its layers, times
+    // how much the outputs enlarge the canvas. At half or less it is copied at half size.
+    float enlarge = 1.f;
+    std::set<std::string> shownWhole;  // sources an output shows by themselves, at the output's size
+    for (auto& o : layout.outputs) {
+        if (!o.enabled) continue;
+        if (o.source != "canvas") {
+            shownWhole.insert(o.source);
+            continue;
+        }
+        if (o.crop.w <= 0 || o.crop.h <= 0) continue;
+        float along = std::max(float(o.width) / float(o.crop.w), float(o.height) / float(o.crop.h));
+        float across = std::max(float(o.width) / float(o.crop.h), float(o.height) / float(o.crop.w));
+        enlarge = std::max(enlarge, o.rotation % 180 == 0 && o.angle == 0.f ? along : std::max(along, across));
+    }
+    std::map<std::string, float> shownAt;  // the copying layer -> the largest share its stream is shown at
+    for (auto& [id, s] : sources_) {
+        if (!s.rx || !needed.count(id) || (s.cfg.type != SourceType::Ndi && s.cfg.type != SourceType::Capture)) continue;
+        auto f = follows.find(id);
+        float& most = shownAt[f == follows.end() ? id : f->second];
+        const bool cropped = s.cfg.crop.w > 0 && s.cfg.crop.h > 0;
+        const float w = float(cropped ? s.cfg.crop.w : s.seenW), h = float(cropped ? s.cfg.crop.h : s.seenH);
+        if (w <= 0 || h <= 0 || shownWhole.count(id)) most = 1.f;  // not known yet, or shown whole: as it comes
+        else most = std::max(most, std::max(float(s.cfg.rect.w) * enlarge / w, float(s.cfg.rect.h) * enlarge / h));
+    }
+    // The frames to copy this time: their textures are mapped, filled side by side (one frame
+    // each, on its own thread: five in turn took half of a 60 fps frame), then handed back.
+    struct Copy {
+        SourceState* s = nullptr;
+        InputFrame f;
+        TexId target = 0;
+        int rowBytes = 0, rows = 0, div = 1;
+        bool uyvy = false;
+        uint8_t* dst = nullptr;
+        int pitch = 0;
+        bool mapped = false;
+        std::vector<uint8_t> own;
+    };
+    std::vector<Copy> copies;
     json status = json::array();
     for (auto& [id, s] : sources_) {
         json st = {{"id", id}, {"type", toString(s.cfg.type)}, {"width", s.w}, {"height", s.h}};
@@ -849,6 +904,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     // once more, into textures of its own.
                     for (TexId& t : s.tex) t = 0;
                     s.w = s.h = s.current = 0;
+                    s.div = 1;
                     s.hasFrame = s.borrowed = false;
                     s.rx->takeAgain();
                 } else if (follower && !s.borrowed) {
@@ -871,7 +927,10 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     s.lastFrameAt = now;
                 } else if (f.data) {
                     bool uyvy = f.uyvy && f.width % 2 == 0;
-                    if (f.width != s.w || f.height != s.h || uyvy != (s.packed[0] != 0)) {
+                    auto share = shownAt.find(id);
+                    const int div = uyvy && share != shownAt.end() && share->second <= 0.5001f && f.width % 4 == 0 && f.height % 2 == 0 ? 2 : 1;
+                    const int tw = f.width / div, th = f.height / div;
+                    if (f.width != s.w || f.height != s.h || uyvy != (s.packed[0] != 0) || div != s.div) {
                         // New resolution or format: replace the textures (in-flight
                         // frames keep the old ones alive until they finish).
                         for (int i = 0; i < s.texCount; ++i) renderer_.destroyTexture(s.tex[i]);
@@ -879,27 +938,29 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                             if (t) renderer_.destroyTexture(t), t = 0;
                         s.texCount = 3;
                         for (int i = 0; i < 3; ++i) {
-                            s.tex[i] = renderer_.createTexture(f.width, f.height, uyvy ? TexUsage::RenderTarget : TexUsage::Upload);
-                            if (uyvy) s.packed[i] = renderer_.createTexture(f.width / 2, f.height, TexUsage::Upload);
+                            s.tex[i] = renderer_.createTexture(tw, th, uyvy ? TexUsage::RenderTarget : TexUsage::Upload);
+                            if (uyvy) s.packed[i] = renderer_.createTexture(tw / 2, th, TexUsage::Upload);
                         }
                         s.w = f.width;
                         s.h = f.height;
+                        s.div = div;
                     }
                     // Rotate through 3 textures so we never write one the GPU may still read.
                     s.current = (s.current + 1) % s.texCount;
-                    if (uyvy) {
-                        renderer_.uploadBGRA(s.packed[s.current], f.data, f.stride);  // 4 bytes = 2 pixels
-                        renderer_.beginPass(s.tex[s.current], nullptr);
-                        renderer_.drawUnpackUYVY(s.packed[s.current]);
-                        renderer_.endPass();
-                    } else {
-                        renderer_.uploadBGRA(s.tex[s.current], f.data, f.stride);
-                    }
+                    // Copied below with the others (the frame is held until then).
+                    Copy c;
+                    c.s = &s;
+                    c.f = f;
+                    c.target = uyvy ? s.packed[s.current] : s.tex[s.current];
+                    c.rowBytes = uyvy ? tw * 2 : tw * 4;
+                    c.rows = th;
+                    c.div = div;
+                    c.uyvy = uyvy;
+                    copies.push_back(std::move(c));
                     s.seenW = f.width;
                     s.seenH = f.height;
-                    s.rx->release(f);
                     s.hasFrame = true;
-                    inputBytes_ += static_cast<uint64_t>(f.stride) * static_cast<uint64_t>(f.height);
+                    inputBytes_ += static_cast<uint64_t>(uyvy ? tw * 2 : tw * 4) * static_cast<uint64_t>(th);
                     s.gotFrame = true;
                     s.lastFrameAt = now;
                 }
@@ -914,6 +975,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                 st["width"] = s.seenW;
                 st["height"] = s.seenH;
                 if (follower) st["sharedWith"] = follows[id];
+                if (s.div > 1) st["copiedAt"] = std::to_string(s.seenW / s.div) + "x" + std::to_string(s.seenH / s.div);
             }
         } else if (s.cfg.type == SourceType::Video) {
             if (!s.video && !s.cfg.playlist.empty() && plainName(s.cfg.playlist) && now - s.playlistTried > std::chrono::seconds(2)) {
@@ -1032,6 +1094,33 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
         }
         status.push_back(st);
     }
+    for (Copy& c : copies) {
+        c.dst = renderer_.mapUpload(c.target, c.pitch);
+        c.mapped = c.dst != nullptr;
+        if (!c.mapped) {
+            c.own.resize(static_cast<size_t>(c.rowBytes) * c.rows);
+            c.dst = c.own.data();
+            c.pitch = c.rowBytes;
+        }
+    }
+    auto fill = [](const Copy& c) {
+        if (c.div == 2) return halveUyvy(c.f.data, c.f.stride, c.f.width, c.f.height, c.dst, c.pitch);
+        for (int y = 0; y < c.rows; ++y) std::memcpy(c.dst + static_cast<size_t>(y) * c.pitch, c.f.data + static_cast<size_t>(y) * c.f.stride, c.rowBytes);
+    };
+    std::vector<std::future<void>> side;
+    for (size_t i = 1; i < copies.size(); ++i) side.push_back(std::async(std::launch::async, fill, std::cref(copies[i])));
+    if (!copies.empty()) fill(copies[0]);
+    for (auto& f : side) f.get();
+    for (Copy& c : copies) {
+        if (c.mapped) renderer_.unmapUpload(c.target);
+        else renderer_.uploadBGRA(c.target, c.own.data(), c.pitch);
+        if (c.uyvy) {
+            renderer_.beginPass(c.s->tex[c.s->current], nullptr);
+            renderer_.drawUnpackUYVY(c.target);
+            renderer_.endPass();
+        }
+        c.s->rx->release(c.f);
+    }
     for (auto& [id, first] : follows) {
         SourceState& s = sources_.at(id);
         const SourceState& from = sources_.at(first);
@@ -1040,6 +1129,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
         s.w = from.w;
         s.h = from.h;
         s.hasFrame = from.hasFrame;
+        s.div = from.div;
         s.borrowed = true;
     }
     std::lock_guard l(statusMutex_);

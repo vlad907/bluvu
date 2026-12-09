@@ -2,7 +2,8 @@
 // can't be created the first N times for each stream name, as happens for real when a stream
 // being closed still holds its name. Checks that the engine keeps trying instead of giving up.
 // A source named "TEST (A)" .. "TEST (Z)" is a made-up 3840x2160 UYVY stream at 60 fps in one flat
-// colour per letter, so layers showing streams can be checked without a network.
+// colour per letter, so layers showing streams can be checked without a network. From "TEST (Q)"
+// on, the picture is four quarters of different colours (the same for every letter).
 #pragma once
 
 #include <chrono>
@@ -46,6 +47,14 @@ private:
         explicit Stream(char letter) : px_(size_t(kW) * kH * 2) {
             const uint8_t y = static_cast<uint8_t>(60 + (letter - 'A') % 5 * 40);
             for (size_t i = 0; i < px_.size(); i += 2) px_[i] = 128, px_[i + 1] = y;
+            if (letter < 'Q') return;
+            static const uint8_t quarter[4][3] = {{200, 90, 160}, {120, 170, 100}, {60, 128, 128}, {180, 128, 200}};  // Y, U, V
+            for (int row = 0; row < kH; ++row)
+                for (int x = 0; x < kW; x += 2) {
+                    const uint8_t* q = quarter[(row >= kH / 2 ? 2 : 0) + (x >= kW / 2 ? 1 : 0)];
+                    uint8_t* p = &px_[(size_t(row) * kW + x) * 2];
+                    p[0] = q[1], p[1] = q[0], p[2] = q[2], p[3] = q[0];
+                }
         }
         bool acquireLatest(InputFrame& out) override {
             uint64_t seq = 1 + static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start_).count() * 60 / 1000);

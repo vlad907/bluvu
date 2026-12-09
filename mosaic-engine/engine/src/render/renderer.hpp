@@ -87,6 +87,13 @@ public:
     // Waits until fewer than maxFramesInFlight frames are on the GPU.
     virtual void beginFrame(uint64_t frameToken) = 0;
     virtual void uploadBGRA(TexId dst, const uint8_t* data, int stride) = 0;
+    // An upload texture's memory, to be filled by the caller (any thread) and handed back with
+    // unmapUpload() before the texture is used. nullptr: not available here, use uploadBGRA().
+    virtual uint8_t* mapUpload(TexId, int& rowPitch) {
+        rowPitch = 0;
+        return nullptr;
+    }
+    virtual void unmapUpload(TexId) {}
     // A pass renders into one texture; clearRGBA == nullptr keeps its contents.
     virtual void beginPass(TexId dst, const float* clearRGBA) = 0;
     virtual void drawTestPattern(const Uniforms&) = 0;

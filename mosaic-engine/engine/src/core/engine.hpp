@@ -90,6 +90,9 @@ private:
         // Its textures are another layer's: one showing the same stream on this canvas, which copies each
         // frame to the GPU once for all of them. Never destroyed or written through this layer.
         bool borrowed = false;
+        // Its textures hold the stream at 1/div of its size (w and h stay the stream's own): a stream
+        // shown at half its size or less is halved as it is copied, a quarter of the work for the GPU.
+        int div = 1;
         std::unique_ptr<NdiReceiver> rx;
         // Video files: the decoder, and the playback clock (paused = position held).
         std::unique_ptr<VideoFileDecoder> video;

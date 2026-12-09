@@ -730,6 +730,16 @@ public:
         ctx_->Unmap(t.tex.Get(), 0);
     }
 
+    uint8_t* mapUpload(TexId dst, int& rowPitch) override {
+        Texture& t = textures_.at(dst);
+        D3D11_MAPPED_SUBRESOURCE m{};
+        rowPitch = 0;
+        if (FAILED(ctx_->Map(t.tex.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) return nullptr;
+        rowPitch = static_cast<int>(m.RowPitch);
+        return static_cast<uint8_t*>(m.pData);
+    }
+    void unmapUpload(TexId dst) override { ctx_->Unmap(textures_.at(dst).tex.Get(), 0); }
+
     void beginPass(TexId dst, const float* clear) override {
         Texture& t = textures_.at(dst);
         passW_ = t.w;

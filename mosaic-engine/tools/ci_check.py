@@ -1005,7 +1005,8 @@ with tempfile.TemporaryDirectory() as tmp:
         pause(1.0, 20)
         m1, f1 = copied()
         per = (m1 - m0) / max(1, f1 - f0)
-        check(per <= 2 * 16.6 * 1.1, f"two streams' worth is copied each frame, not four ({per:.1f} MB a frame; one 4K frame is 16.6 MB)")
+        check(per <= 2 * 4.15 * 1.1, f"two streams' worth is copied each frame, not four, and at half size for tiles this small ({per:.1f} MB a frame; a 4K frame is 16.6 MB, halved 4.1)")
+        check(all(st[tiles[n]].get("copiedAt") == "1920x1080" for n in tiles), f"a 4K stream shown 960 wide is copied at 1920x1080 ({[st[tiles[n]].get('copiedAt') for n in tiles]})")
         # The tile that was copying goes away: the other carries on with the picture by itself.
         first = next(n for n in ("a1", "a2") if shared[n] is None)
         other = "a2" if first == "a1" else "a1"
@@ -1025,6 +1026,30 @@ with tempfile.TemporaryDirectory() as tmp:
         for n in tiles:
             if n != first:
                 call("DELETE", f"/api/sources/{tiles[n]}")
+
+        # A stream copied at half size looks the same as one copied whole: the same four-colour
+        # picture as a small tile (halved) over itself filling the canvas (as it comes).
+        print("a stream shown small is copied at half size:", flush=True)
+        whole = call("POST", "/api/sources", {"name": "whole", "type": "ndi", "ndiName": "TEST (R)", "rect": {"x": 0, "y": 0, "w": 3840, "h": 2160}})["id"]
+        small = call("POST", "/api/sources", {"name": "small", "type": "ndi", "ndiName": "TEST (Q)", "rect": {"x": 0, "y": 0, "w": 960, "h": 540}})["id"]
+        pause(1.0, 20)
+        st = status()
+        check(st[small].get("copiedAt") == "1920x1080" and "copiedAt" not in st[whole], f"the small one is halved, the one filling the canvas is not ({st[small].get('copiedAt')}, {st[whole].get('copiedAt')})")
+        o1 = frame("out-1")
+        big = {"tl": pixel(o1, 1440, 810), "tr": pixel(frame("out-2"), 960, 540), "bl": pixel(frame("out-3"), 960, 540), "br": pixel(frame("out-4"), 960, 540)}
+        tile = {"tl": pixel(o1, 240, 135), "tr": pixel(o1, 720, 135), "bl": pixel(o1, 240, 405), "br": pixel(o1, 720, 405)}
+        check(all(close(big[k], tile[k], 6) for k in big) and not close(big["tl"], big["tr"], 30) and not close(big["bl"], big["br"], 30),
+              f"its four quarters are the same colours either way (whole {big}, halved {tile})")
+        edge = [pixel(o1, 478, 135), pixel(o1, 482, 135), pixel(o1, 240, 268), pixel(o1, 240, 272)]
+        check(close(edge[0], tile["tl"], 6) and close(edge[1], tile["tr"], 6) and close(edge[2], tile["tl"], 6) and close(edge[3], tile["bl"], 6),
+              f"and they meet in the middle of the tile, not a pixel off ({edge})")
+        # Made larger than half the stream's size, it is copied whole again.
+        call("PATCH", f"/api/sources/{small}", {"rect": {"x": 0, "y": 0, "w": 1924, "h": 1082}})
+        pause(0.5, 12)
+        st = status()
+        check("copiedAt" not in st[small] and close(pixel(frame("out-1"), 480, 270), tile["tl"], 6), f"made larger than half its size, it is copied whole again ({st[small].get('copiedAt')})")
+        call("DELETE", f"/api/sources/{small}")
+        call("DELETE", f"/api/sources/{whole}")
 
         # Nobody watching: no receiver on any stream (this test NDI system has none), no screen,
         # nobody asking for a picture. The canvas drops to a few frames a second, and is back
