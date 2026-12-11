@@ -18,8 +18,8 @@ void preciseSleepUntil(Clock::time_point t) {
 
 class HeadlessPresenter final : public Presenter {
 public:
-    HeadlessPresenter(double hz, std::vector<int> extraLatency, double msPerWindow)
-        : hz_(hz), start_(Clock::now()), extra_(std::move(extraLatency)), cost_(msPerWindow) {}
+    HeadlessPresenter(double hz, std::vector<int> extraLatency, double msPerWindow, int earlyMicros)
+        : hz_(hz), start_(Clock::now()), extra_(std::move(extraLatency)), cost_(msPerWindow), early_(earlyMicros) {}
     std::string name() const override { return "headless"; }
     bool configure(const std::vector<WindowSpec>& windows, std::string&) override {
         specs_ = windows;
@@ -52,8 +52,9 @@ public:
             if (probe_ && w < specs_.size()) probes_[w] = centreColour(tiles, static_cast<int>(w));
             if (cost_ > 0) preciseSleepUntil(Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(cost_)));
             int64_t now = micros(Clock::now());
-            int64_t tick = refreshAfter(now) + (w < extra_.size() ? extra_[w] : 0);
-            t = {true, ++counts_[w], counts_[w], static_cast<uint32_t>(tick), micros(start_) + static_cast<int64_t>(tick * 1e6 / hz_), lastRefresh_, now, true};
+            const int extra = w < extra_.size() ? extra_[w] : 0;
+            int64_t tick = refreshAfter(now) + extra;
+            t = {true, ++counts_[w], counts_[w], static_cast<uint32_t>(tick), micros(start_) + static_cast<int64_t>(tick * 1e6 / hz_) - (extra ? 0 : early_), lastRefresh_, now, true};
         }
     }
     std::vector<PresentTiming> timings() override { return timings_; }
@@ -90,6 +91,7 @@ private:
     Clock::time_point start_;
     std::vector<int> extra_;
     double cost_;
+    int early_ = 0;
     std::vector<uint32_t> counts_;
     int64_t lastRefresh_ = 0;
     std::vector<PresentTiming> timings_;
@@ -101,8 +103,8 @@ private:
 
 }  // namespace
 
-std::unique_ptr<Presenter> createHeadlessPresenter(double hz, std::vector<int> extraLatency, double msPerWindow) {
-    return std::make_unique<HeadlessPresenter>(hz, std::move(extraLatency), msPerWindow);
+std::unique_ptr<Presenter> createHeadlessPresenter(double hz, std::vector<int> extraLatency, double msPerWindow, int earlyMicros) {
+    return std::make_unique<HeadlessPresenter>(hz, std::move(extraLatency), msPerWindow, earlyMicros);
 }
 
 #ifndef _WIN32

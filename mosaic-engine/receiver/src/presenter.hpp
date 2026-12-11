@@ -85,7 +85,9 @@ std::string localTime(std::chrono::system_clock::time_point t = std::chrono::sys
 // `extraLatency`: per window, refreshes later it "reaches the screen" (simulates a display that
 // Windows composites, for testing sync compensation). `msPerWindow`: time each window's present
 // takes (simulates a slow GPU: a refresh with every window presented runs over).
-std::unique_ptr<Presenter> createHeadlessPresenter(double hz = 60.0, std::vector<int> extraLatency = {}, double msPerWindow = 0);
+// `earlyMicros`: displays with no extra latency report each picture on screen this much before it
+// was due (a real one shown exactly when due measures a little either side of it).
+std::unique_ptr<Presenter> createHeadlessPresenter(double hz = 60.0, std::vector<int> extraLatency = {}, double msPerWindow = 0, int earlyMicros = 0);
 // Direct3D 11 on Windows; nullptr elsewhere.
 std::unique_ptr<Presenter> createD3D11Presenter(bool softwareGpu, std::string& error);
 

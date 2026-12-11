@@ -129,6 +129,7 @@ private:
         uint64_t lastFrameId = 0, frameId = 0;  // frame id on screen (after any hold-back)
         bool valid = false;
         std::deque<double> lateUs;  // per present: on screen minus the refresh it was presented after, us (recent)
+        double lateMs = 0;          // how much later than the soonest display Windows shows this one (median, ms)
         uint64_t missed = 0;        // refreshes the monitor showed our pictures later than it usually does
         std::deque<double> offsets;  // ms behind the earliest display, per frame (recent), as seen
         std::deque<double> lag;      // the same without our hold-back: how late Windows shows this display

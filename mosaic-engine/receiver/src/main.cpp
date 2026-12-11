@@ -94,6 +94,25 @@ int selfTest(double seconds) {
                   d2[3].value("heldRefreshes", -1) == 1,
               "held the other displays back one refresh");
         check(s2.value("screenSpreadNowMs", 99.0) < 8, "with compensation all displays show each frame together (under half a refresh apart)");
+        // The same wall, with the on-time displays measuring a hair early (as real ones do): their
+        // lateness is a little under zero, and it must still be measured and evened out. (It
+        // wasn't: under zero was taken for "not measured", nothing was held back, and the two
+        // rows of the venue's 2x2 ran a refresh apart.)
+        {
+            Receiver rxe([](std::string&) { return createHeadlessPresenter(60.0, {1, 1, 0, 0}, 0, 60); });
+            rxe.setConfig(c2);
+            std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 7.0)));
+            json se = rxe.status();
+            auto& de = se["displays"];
+            std::cout << "on-time displays measuring early: held " << de[0].value("heldRefreshes", -1) << " " << de[1].value("heldRefreshes", -1) << " "
+                      << de[2].value("heldRefreshes", -1) << " " << de[3].value("heldRefreshes", -1) << ", late " << de[0].value("windowsLateMs", -1.0) << " "
+                      << de[2].value("windowsLateMs", -1.0) << " ms, apart now " << se.value("screenSpreadNowMs", -1.0) << " ms\n";
+            check(de[0].value("windowsLateMs", 0.0) > 12 && de[0].value("windowsLateMs", 0.0) < 21 && std::fabs(de[2].value("windowsLateMs", 99.0)) < 4,
+                  "a lateness just under zero is still a measurement");
+            check(de[0].value("heldRefreshes", -1) == 0 && de[1].value("heldRefreshes", -1) == 0 && de[2].value("heldRefreshes", -1) == 1 &&
+                      de[3].value("heldRefreshes", -1) == 1 && se.value("screenSpreadNowMs", 99.0) < 8,
+                  "and the displays are held back to match, all showing each frame together");
+        }
         // Other streams on the same screens (another layout, a preset): the windows stay, and so
         // does the hold-back, so the displays are in step from the first frame instead of after
         // the several seconds it takes to measure again.

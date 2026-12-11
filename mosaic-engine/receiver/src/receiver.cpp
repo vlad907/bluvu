@@ -510,7 +510,7 @@ void Receiver::frame() {
                             {"offsetMs", tiles_[i].window < static_cast<int>(windows_.size()) ? avgOf(windows_[tiles_[i].window].offsets) : 0.0},
                             {"offsetMaxMs", tiles_[i].window < static_cast<int>(windows_.size()) ? maxOf(windows_[tiles_[i].window].offsets) : 0.0},
                             {"missedRefreshes", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].missed : 0},
-                            {"windowsLateMs", tiles_[i].window < static_cast<int>(windows_.size()) ? median(windows_[tiles_[i].window].lag) : 0.0},
+                            {"windowsLateMs", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].lateMs : 0.0},
                             {"heldRefreshes", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].hold : 0},
                             {"fps", displayStream_[i] < static_cast<int>(streamFps_.size()) ? streamFps_[displayStream_[i]] : 0.0},
                             {"received", s.input ? s.input->queue().received() : 0},
@@ -633,9 +633,11 @@ void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
             if (shownAtEngine_.size() > 120) shownAtEngine_.pop_front();
         }
         if (n >= 2) {
+            // Of the windows that showed it (a lateness may be a little under zero: a display shown
+            // exactly when due measures a few microseconds either side).
             int64_t lagFirst = INT64_MAX;
-            for (int64_t v : lag)
-                if (v >= 0) lagFirst = std::min(lagFirst, v);
+            for (size_t w = 0; w < at.size(); ++w)
+                if (at[w] >= 0) lagFirst = std::min(lagFirst, lag[w]);
             for (size_t w = 0; w < at.size(); ++w)
                 if (at[w] >= 0) {
                     auto& tr = windows_[w];
@@ -692,8 +694,15 @@ void Receiver::updateCompensation() {
     std::vector<double> late(windows_.size(), 0);
     bool measured = active_.compensate && windows_.size() > 1;
     for (size_t w = 0; w < windows_.size() && measured; ++w) {
-        if (windows_[w].lag.size() < 20) measured = false;
-        else late[w] = median(windows_[w].lag);
+        // Each display's own lateness (on screen minus when it was due), not its lateness on the
+        // frames every display happened to show: when two rows of a wall were judged on different
+        // frames, neither row had anything to be compared with and nothing was held back.
+        if (windows_[w].lateUs.size() < 20) measured = false;
+        else late[w] = median(windows_[w].lateUs) / 1000.0;
+    }
+    if (measured) {
+        const double soonest = *std::min_element(late.begin(), late.end());
+        for (size_t w = 0; w < windows_.size(); ++w) windows_[w].lateMs = late[w] - soonest;
     }
     double latest = measured ? *std::max_element(late.begin(), late.end()) : 0;
     for (size_t w = 0; w < windows_.size(); ++w) {
@@ -703,7 +712,7 @@ void Receiver::updateCompensation() {
             continue;
         }
         if (!measured) continue;
-        double x = (latest - late[w]) / period;
+        double x = std::clamp((latest - late[w]) / period, 0.0, double(kPictureHistory));  // never a number too large to round
         int want = std::clamp(static_cast<int>(std::lround(x)), 0, kPictureHistory - 2);
         if (std::fabs(x - std::lround(x)) > 0.3 || want == tr.hold) {
             tr.wantCount = 0;
