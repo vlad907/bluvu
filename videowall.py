@@ -1329,6 +1329,8 @@ def endpoint_checkin():
             "screens": screens, "player": cfg("player") or "studio_monitor", "diagnostics": diagnostics_summary(),
             "receiverVersion": cfg("receiver_version") or "", "receiverUpdate": endpoint_state.get("receiver_update") or "",
             "appVersion": app_version(), "update": cfg("update_result") or {}}
+    if net_state["rates"]:
+        body["net"] = net_state["rates"]
     if receiver_mode():
         panels_now, rx = receiver_panels()
         body["panels"] = panels_now
@@ -1670,6 +1672,94 @@ def receiver_log_tail(lines=300):
     return text.splitlines()[-lines:]
 
 
+# --------------------------------------------------------------------------
+# Network: what this PC's adapter carries, sent to the mosaic engine with each check-in so its
+# history shows a flood of multicast or broadcast traffic, or an adapter discarding packets, next
+# to what the screens did at that moment. (The engine reads its own adapter the same way.)
+# --------------------------------------------------------------------------
+
+NET_INTERVAL = 30
+NET_COMMAND = ("Get-NetAdapterStatistics | Select-Object Name,ReceivedBytes,SentBytes,ReceivedMulticastBytes,ReceivedBroadcastBytes,"
+               "ReceivedMulticastPackets,ReceivedBroadcastPackets,ReceivedDiscardedPackets,ReceivedPacketErrors,"
+               "OutboundDiscardedPackets,OutboundPacketErrors | ConvertTo-Json -Compress")
+net_state = {"rates": None, "warned": False}
+
+
+def parse_net_counters(text):
+    """Get-NetAdapterStatistics as JSON -> [{name, in, out, mcast, bcast, nonUnicast, discards, errors}].
+    mcast and bcast (bytes) are None where Windows didn't give them."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError):
+        return []
+    if isinstance(data, dict):  # one adapter: ConvertTo-Json gives the object itself
+        data = [data]
+    out = []
+    for a in data if isinstance(data, list) else []:
+        if not isinstance(a, dict) or not a.get("Name"):
+            continue
+        num = lambda key: int(a[key]) if isinstance(a.get(key), (int, float)) else None
+        if num("ReceivedBytes") is None:
+            continue
+        out.append({"name": str(a["Name"]), "in": num("ReceivedBytes"), "out": num("SentBytes") or 0,
+                    "mcast": num("ReceivedMulticastBytes"), "bcast": num("ReceivedBroadcastBytes"),
+                    "nonUnicast": (num("ReceivedMulticastPackets") or 0) + (num("ReceivedBroadcastPackets") or 0),
+                    "discards": (num("ReceivedDiscardedPackets") or 0) + (num("OutboundDiscardedPackets") or 0),
+                    "errors": (num("ReceivedPacketErrors") or 0) + (num("OutboundPacketErrors") or 0)})
+    return out
+
+
+def read_net_counters():
+    if not IS_WINDOWS:
+        return []
+    try:
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", NET_COMMAND], capture_output=True, text=True,
+                              timeout=20, stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_net_counters(done.stdout)
+
+
+def net_rates(before, now, seconds):
+    """Rates between two readings, for the adapter that carried the most, in the engine's shape:
+    {adapter, inMbps, outMbps, mcastMbps, bcastMbps, nonUnicastPps, discards, errors}. None when
+    there is nothing to compare (or a counter went back: the adapter started again)."""
+    if seconds <= 0:
+        return None
+    best = None
+    for n in now:
+        b = next((x for x in before if x["name"] == n["name"]), None)
+        if not b or n["in"] < b["in"] or n["out"] < b["out"]:
+            continue
+        moved = (n["in"] - b["in"]) + (n["out"] - b["out"])
+        if best is None or moved > best[0]:
+            best = (moved, b, n)
+    if best is None:
+        return None
+    _, b, n = best
+    mbps = lambda key: round(max(0, n[key] - b[key]) * 8 / seconds / 1e6, 1)
+    rates = {"adapter": n["name"], "inMbps": mbps("in"), "outMbps": mbps("out"),
+             "nonUnicastPps": round(max(0, n["nonUnicast"] - b["nonUnicast"]) / seconds),
+             "discards": max(0, n["discards"] - b["discards"]), "errors": max(0, n["errors"] - b["errors"])}
+    if None not in (n["mcast"], b["mcast"], n["bcast"], b["bcast"]):
+        rates["mcastMbps"], rates["bcastMbps"] = mbps("mcast"), mbps("bcast")
+    return rates
+
+
+def net_loop():
+    before, at = read_net_counters(), time.time()
+    if before:
+        log.info("Network counters: %s", ", ".join(a["name"] for a in before))
+    while True:
+        time.sleep(NET_INTERVAL)
+        now, t = read_net_counters(), time.time()
+        if not now and not net_state["warned"]:
+            net_state["warned"] = True
+            log.warning("Network counters can't be read on this PC (Get-NetAdapterStatistics gave nothing)")
+        net_state["rates"] = net_rates(before, now, t - at) if before and now else None
+        before, at = now, t
+
+
 def diagnostics_summary():
     hour = time.time() - 3600
     return {"gpu": gpu_summary(),
@@ -2004,6 +2094,7 @@ def main():
     if IS_WINDOWS:
         run_in_background(gpu_loop)
         run_in_background(driver_events_loop)
+        run_in_background(net_loop)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

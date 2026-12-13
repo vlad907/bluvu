@@ -100,6 +100,35 @@ int historySelfTest() {
     e = deriveEvents(off, updated, st);
     check(has(e, "receiver", "back online") && has(e, "receiver", "from version aaa to bbb"), "back online, on another version");
 
+    // The network: a flood of traffic meant for everyone, and an adapter discarding packets, on
+    // the media server and on a receiving PC; each said once when it starts and once when it's over.
+    {
+        HistoryState ns;
+        auto quiet = [&](double t) {
+            json j = snap(t);
+            j["net"] = {{"adapter", "Ethernet"}, {"inMbps", 120.0}, {"outMbps", 1000.0}, {"mcastMbps", 1.5}, {"bcastMbps", 0.2}, {"nonUnicastPps", 300}, {"discards", 0}, {"errors", 0}};
+            j["receivers"][0]["net"] = {{"adapter", "Ethernet"}, {"inMbps", 400.0}, {"outMbps", 1.0}, {"mcastMbps", 0.5}, {"bcastMbps", 0.1}, {"nonUnicastPps", 100}, {"discards", 0}, {"errors", 0}};
+            return j;
+        };
+        json q0 = quiet(2000), flood = quiet(2005), still = quiet(2010), over = quiet(2015);
+        flood["net"]["mcastMbps"] = 58.0, flood["net"]["bcastMbps"] = 2.0;
+        flood["receivers"][0]["net"]["mcastMbps"] = 87.0;
+        flood["receivers"][0]["net"]["discards"] = 400;
+        still["net"]["mcastMbps"] = 55.0;
+        still["receivers"][0]["net"]["mcastMbps"] = 80.0;
+        still["receivers"][0]["net"]["discards"] = 350;
+        deriveEvents(json(), q0, ns);  // the first snapshot: its freeze is new
+        check(deriveEvents(q0, quiet(2001), ns).empty(), "a quiet network is no event");
+        auto on = deriveEvents(q0, flood, ns);
+        check(has(on, "network", "the media server is being sent 60 Mbit of traffic meant for everyone (multicast 58, broadcast 2)"), "a flood reaching the media server is an event");
+        check(has(on, "network", "rcv00 is being sent 87 Mbit") && has(on, "network", "rcv00's network adapter discarded 400 packets"), "and so are a flood and discarded packets on a receiving PC");
+        check(deriveEvents(flood, still, ns).empty(), "while it lasts, it isn't said again");
+        auto off = deriveEvents(still, over, ns);
+        check(has(off, "network", "the media server: traffic meant for everyone is back down to 2 Mbit") && has(off, "network", "rcv00's network adapter is no longer discarding"), "and its end is an event");
+        json none = snap(2020);
+        check(deriveEvents(over, none, ns).empty(), "a machine that reports no network figures is no event");
+    }
+
     // On disk: written, read back, filtered; and a freeze isn't written again after a restart.
     auto dir = std::filesystem::temp_directory_path() / "mosaic-history-selftest";
     std::error_code ec;

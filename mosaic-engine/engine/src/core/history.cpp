@@ -93,6 +93,25 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
         flag(out, st, "cpu", machine, 90, 80, "server", "media server", "the media server's CPU is at " + num(machine) + " %", "the media server's CPU is back to " + num(machine) + " %");
     }
 
+    // ---- the network adapters: the media server's here, each receiving PC's below ----
+    auto network = [&](const json& holder, const std::string& key, const std::string& who) {
+        if (!holder.contains("net") || !holder["net"].is_object()) return;
+        const json& n = holder["net"];
+        // Traffic sent to everyone (multicast, broadcast) arriving here: a few megabits is normal
+        // (discovery, announcements); tens of megabits is something flooding the network.
+        if (n.contains("mcastMbps")) {
+            double m = n.value("mcastMbps", 0.0), b = n.value("bcastMbps", 0.0);
+            flag(out, st, "flood:" + key, m + b, 20, 8, "network", who,
+                 who + " is being sent " + num(m + b) + " Mbit of traffic meant for everyone (multicast " + num(m) + ", broadcast " + num(b) + ")",
+                 who + ": traffic meant for everyone is back down to " + num(m + b) + " Mbit");
+        }
+        double lost = n.value("discards", 0.0) + n.value("errors", 0.0);
+        flag(out, st, "netloss:" + key, lost, 20, 1, "network", who,
+             who + "'s network adapter discarded " + num(n.value("discards", 0.0)) + " packets and received " + num(n.value("errors", 0.0)) + " damaged since the last reading",
+             who + "'s network adapter is no longer discarding packets");
+    };
+    network(cur, "server", "the media server");
+
     // ---- inputs ----
     auto was = byKey(listOf(prev, "inputs"), "name");
     for (auto& in : listOf(cur, "inputs")) {
@@ -191,6 +210,7 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
         if (before && !r.value("version", "").empty() && !before->value("version", "").empty() && r.value("version", "") != before->value("version", ""))
             add("receiver", name, name + " went from version " + before->value("version", "") + " to " + r.value("version", ""));
         if (!r.value("online", false)) continue;
+        network(r, host, name);
         flag(out, st, "hot:" + host, r.value("gpuTempC", 0.0), 85, 78, "receiver", name, name + "'s GPU is at " + num(r.value("gpuTempC", 0.0)) + " °C",
              name + "'s GPU is back down to " + num(r.value("gpuTempC", 0.0)) + " °C");
         double spread = r.value("spreadMs", 0.0);

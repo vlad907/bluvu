@@ -225,24 +225,30 @@ static void halveUyvy(const uint8_t* src, int stride, int w, int h, uint8_t* dst
 constexpr double kIdleFps = 4;
 constexpr auto kIdleAfter = std::chrono::seconds(15);
 
-void Engine::wanted() { wantedUntil_ = (Clock::now() + std::chrono::seconds(5)).time_since_epoch().count(); }
+void Engine::wanted(int why) {
+    wantedWhy_ = why;
+    wantedUntil_ = (Clock::now() + std::chrono::seconds(5)).time_since_epoch().count();
+}
 
 // Is anyone watching this canvas? A screen that is open, a receiver connected to one of its
 // streams, or a picture asked for a moment ago. A sink that can't count its receivers counts
 // as watched. (Render thread; looks at the streams four times a second.)
 bool Engine::watchedNow(const Layout& layout) {
     auto now = Clock::now();
-    if (now.time_since_epoch().count() < wantedUntil_.load() || fadeMs_ > 0) return watched_ = true;
+    if (now.time_since_epoch().count() < wantedUntil_.load() || fadeMs_ > 0) {
+        awake_ = fadeMs_ > 0 ? 4 : wantedWhy_.load();
+        return watched_ = true;
+    }
     if (now - watchChecked_ < std::chrono::milliseconds(250)) return watched_;
     watchChecked_ = now;
     bool watched = false;
     for (auto& [oid, d] : displays_)
-        if (d.id) watched = true;
+        if (d.id) watched = true, awake_ = 1;
     if (!watched) {
         std::lock_guard l(channelsMutex_);
         for (auto& [id, ch] : channels_) {
             const OutputConfig* o = layout.findOutput(id);
-            if (o && o->enabled && ch->connections() != 0) watched = true;
+            if (o && o->enabled && ch->connections() != 0) watched = true, awake_ = 2;
         }
     }
     return watched_ = watched;
@@ -267,7 +273,7 @@ void Engine::run() {
         if (layout != applied_) {
             applied_ = layout;
             reconcile(*layout);
-            wanted();  // a change: at full rate while whoever made it looks at the result
+            wanted(5);  // a change: at full rate while whoever made it looks at the result
         }
         if (watchedNow(*layout)) watchedAt_ = Clock::now();
         const bool idle = Clock::now() - watchedAt_ > kIdleAfter;
@@ -1658,6 +1664,8 @@ json Engine::metrics() {
               {"unpacedWaits", unpacedWaits_.load()},
               {"directFrames", directFrames_.load()},
               {"idle", idle_.load()},
+              // Why it is rendering at full rate, when it would otherwise idle.
+              {"awake", std::string(idle_.load() ? "" : std::array<const char*, 6>{"", "a screen is open", "a receiver is connected", "a picture was asked for", "a crossfade", "the layout changed"}[static_cast<size_t>(std::clamp(awake_.load(), 0, 5))])},
               {"inputCopiedMB", static_cast<double>(inputBytes_.load()) / 1e6},
               {"ndi", ndi_ ? ndi_->version() : "unavailable"},
               {"layout", layout->id},

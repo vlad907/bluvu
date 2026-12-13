@@ -252,7 +252,8 @@ private:
     // Idle: nobody is watching this canvas (no receiver on any of its streams, no screen open,
     // nobody asking for a picture), so it renders a few frames a second instead of every one.
     bool watchedNow(const Layout& layout);
-    void wanted();  // any thread: someone asked for a picture (a preview, a snapshot, a crossfade)
+    void wanted(int why = 3);  // any thread: someone asked for a picture (a preview, a snapshot, a crossfade)
+    std::atomic<int> awake_{0}, wantedWhy_{3};  // why it isn't idle: see metrics()
     std::atomic<bool> idle_{false};
     std::atomic<int64_t> wantedUntil_{0};  // Clock ticks: rendering at full rate at least until then
     Clock::time_point watchedAt_ = Clock::now(), watchChecked_{};

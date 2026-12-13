@@ -949,6 +949,11 @@ gg = subprocess.run([args.engine, "--gpu-self-test"], capture_output=True, text=
 print("".join("  " + line + "\n" for line in gg.stdout.splitlines()), end="", flush=True)
 check(gg.returncode == 0 and "all passed" in gg.stdout, "with two cards of the same model numbered either way round, a canvas ends up on the one its monitor is on")
 
+print("the network adapters can be read:", flush=True)
+nn = subprocess.run([args.engine, "--net-self-test"], capture_output=True, text=True, timeout=60)
+print("".join("  " + line + "\n" for line in nn.stdout.splitlines()), end="", flush=True)
+check(nn.returncode == 0 and "all passed" in nn.stdout, "bytes in and out, multicast and broadcast apart, discards; and this machine's own adapters")
+
 print("the history records what happened:", flush=True)
 hh = subprocess.run([args.engine, "--history-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in hh.stdout.splitlines()), end="", flush=True)

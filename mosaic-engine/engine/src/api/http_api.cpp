@@ -30,6 +30,7 @@
 #include "core/history.hpp"
 #include "core/layout_store.hpp"
 #include "io/video_io.hpp"
+#include "util/net_usage.hpp"
 #include "util/cpu_usage.hpp"
 #include "util/image.hpp"
 #include "util/paths.hpp"
@@ -665,10 +666,21 @@ struct HttpApi::Impl {
 
     // Everything's vitals now, as History::sample() takes them. `syncOf`: how far apart a
     // layout's receiving PCs show the same frame (ms), or -1.
+    std::vector<NetCounters> netBefore;
+    double netBeforeAt = 0;
+
     json vitalsNow(const std::function<double(const Layout&)>& syncOf) {
         json snap = {{"t", nowSeconds()}};
         CpuUsage u = measureCpu(300);
         snap["cpu"] = {{"machine", std::round(u.machinePercent)}, {"engine", std::round(u.enginePercent)}};
+        // The network adapter since the last snapshot (history thread only).
+        {
+            auto net = readNetCounters();
+            double at = nowSeconds();
+            if (json rates = netRates(netBefore, net, at - netBeforeAt); rates.is_object()) snap["net"] = rates;
+            netBefore = std::move(net);
+            netBeforeAt = at;
+        }
         std::map<std::string, json> inputs;  // by name: every canvas receives each input itself
         json canvasList = json::array(), receivers = json::array();
         std::set<std::string> seenHosts;
@@ -684,6 +696,7 @@ struct HttpApi::Impl {
                 c["fps"] = std::round(e.value("renderFps", 0.0) * 10) / 10;
                 c["target"] = e.value("targetFps", 0.0);
                 if (e.value("idle", false)) c["idle"] = true;
+                else if (!e.value("awake", "").empty()) c["awake"] = e.value("awake", "");
                 c["gpuMs"] = std::round(e.value("gpuMs", 0.0) * 10) / 10;
                 c["late"] = e.value("lateFrames", 0);
                 json outs = json::array();
@@ -742,6 +755,7 @@ struct HttpApi::Impl {
                     r["gpuTempC"] = gpu.value("tempC", 0.0);
                     if (gpu.contains("util") && gpu["util"].is_number()) r["gpuUtil"] = gpu.value("util", 0.0);
                 }
+                if (online && last.contains("net") && last["net"].is_object()) r["net"] = last["net"];
                 receivers.push_back(r);
             }
         }
