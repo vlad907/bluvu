@@ -595,6 +595,8 @@ struct HttpApi::Impl {
         j["dashboardPort"] = last.value("dashboardPort", 8080);  // the editor links to the PC's own dashboard
         j["receiverVersion"] = last.value("receiverVersion", "");
         j["receiverUpdate"] = last.value("receiverUpdate", "");
+        // How the PC's own NDI settings receive, and what its receiver was started with ({pcMode, receiverMode, error}).
+        if (last.contains("ndi") && last["ndi"].is_object()) j["ndi"] = last["ndi"];
         j["version"] = last.value("version", "");
         j["appVersion"] = last.value("appVersion", "");
         j["screens"] = last.value("screens", json::array());
@@ -1569,7 +1571,7 @@ struct HttpApi::Impl {
             for (auto& l : running)
                 for (auto& e : l->endpoints)
                     if (hostKey(e.host) == hostKey(host))
-                        return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}}},
+                        return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}}},
                                               {"layout", l->id},
                                               {"engineHost", machine},
                                               {"receiverPackage", receiverPackage()},

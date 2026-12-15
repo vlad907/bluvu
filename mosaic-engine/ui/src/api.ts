@@ -276,8 +276,11 @@ export interface Endpoint {
   player?: "studio_monitor" | "mosaic"; // what shows the streams on that PC
   plainScaling?: boolean; // Mosaic Receiver: enlarge with plain bilinear filtering (absent = sharpened, bicubic)
   flashTest?: boolean; // Mosaic Receiver: flash all displays white together (film it to see the offset)
+  ndiReceive?: NdiReceiveMode; // Mosaic Receiver: how it takes its streams off the network (absent or "" = as the PC is set)
   displays: EndpointDisplay[];
 }
+
+export type NdiReceiveMode = "" | "rudp" | "multitcp" | "udp" | "tcp";
 
 export interface Screen {
   device: string;
@@ -296,6 +299,8 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
   lastSeenSecondsAgo: number | null;
   address: string;
   dashboardPort?: number; // where the PC's own dashboard listens
+  // From the PC: how its own NDI settings receive, what its receiver was started with ("" = as the PC is set), and what went wrong.
+  ndi?: { pcMode?: NdiReceiveMode; receiverMode?: NdiReceiveMode; error?: string };
   version: string;
   screens: Screen[];
   identifySecondsLeft?: number; // its screens show their numbers for this much longer (0 = off)

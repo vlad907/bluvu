@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { dialog } from "./Dialogs";
-import { api, type EndpointDisplay, type EndpointsInfo, type EndpointView, type Layout, type Screen } from "./api";
+import { api, type EndpointDisplay, type EndpointsInfo, type EndpointView, type Layout, type NdiReceiveMode, type Screen } from "./api";
 import { NumberField, TextField } from "./Inspector";
+
+const NDI_MODE_NAMES: Record<string, string> = { rudp: "Reliable UDP", multitcp: "Multi-TCP", udp: "UDP", tcp: "Single TCP" };
 
 const screenLabel = (s: Screen) => `${s.short}${s.primary ? " (main)" : ""} · ${s.width}×${s.height}${s.monitor ? ` · ${s.monitor}` : ""}`;
 
@@ -214,6 +216,28 @@ export function EndpointPanel({
             />
             Sharpen enlarged pictures
           </label>
+        )}
+        {endpoint.player === "mosaic" && (
+          <label title="How this PC takes its streams from the media server. Reliable UDP is NDI's default and resends what gets lost. Changing it restarts this PC's receiver once: its screens go black for a few seconds. Only the receiver is set; the PC's own NDI settings (NDI Access Manager) are left as they are.">
+            <span>NDI receive mode</span>
+            <select
+              value={endpoint.ndiReceive ?? ""}
+              onChange={(e) => api.putEndpoint(endpoint.id, { ndiReceive: e.target.value as NdiReceiveMode }).then(onChanged).catch(onError)}
+            >
+              <option value="">As this PC is set{endpoint.ndi?.pcMode ? ` (${NDI_MODE_NAMES[endpoint.ndi.pcMode] ?? endpoint.ndi.pcMode})` : ""}</option>
+              <option value="rudp">Reliable UDP (NDI's default)</option>
+              <option value="multitcp">Multi-TCP</option>
+              <option value="udp">UDP (no resending)</option>
+              <option value="tcp">Single TCP</option>
+            </select>
+          </label>
+        )}
+        {endpoint.player === "mosaic" && endpoint.ndi && (endpoint.ndi.error || (endpoint.ndi.receiverMode ?? "") !== (endpoint.ndiReceive ?? "")) && (
+          <small className={`wide-note ${endpoint.ndi.error ? "warn" : "muted"}`}>
+            {endpoint.ndi.error
+              ? `NDI receive mode: ${endpoint.ndi.error}`
+              : `NDI receive mode: the receiver is still running with ${endpoint.ndi.receiverMode ? NDI_MODE_NAMES[endpoint.ndi.receiverMode] ?? endpoint.ndi.receiverMode : "this PC's own setting"}; it restarts with the new one at its next check-in.`}
+          </small>
         )}
         {endpoint.player === "mosaic" && endpoint.receiver && (
           <small className={`wide-note ${endpoint.receiver.error || endpoint.receiver.spreadMax10s > 1 ? "warn" : "muted"}`}>

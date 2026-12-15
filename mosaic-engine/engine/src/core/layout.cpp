@@ -320,6 +320,7 @@ void from_json(const json& j, AudioOutputConfig& a) {
 void to_json(json& j, const Endpoint& e) {
     j = json{{"id", e.id}, {"name", e.name}, {"host", e.host}, {"player", e.player}, {"flashTest", e.flashTest}, {"displays", e.displays}};
     if (e.plainScaling) j["plainScaling"] = true;
+    if (!e.ndiReceive.empty()) j["ndiReceive"] = e.ndiReceive;
 }
 
 void from_json(const json& j, Endpoint& e) {
@@ -329,6 +330,11 @@ void from_json(const json& j, Endpoint& e) {
     e.player = j.value("player", e.player);
     e.flashTest = j.value("flashTest", e.flashTest);
     e.plainScaling = j.value("plainScaling", e.plainScaling);
+    if (j.contains("ndiReceive") && j["ndiReceive"].is_string()) {
+        // Only the modes there are; anything else leaves the PC as it is set.
+        std::string mode = j["ndiReceive"].get<std::string>();
+        e.ndiReceive = mode == "rudp" || mode == "multitcp" || mode == "udp" || mode == "tcp" ? mode : "";
+    }
     if (j.contains("displays")) e.displays = j.at("displays").get<std::vector<EndpointDisplay>>();
 }
 

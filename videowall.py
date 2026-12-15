@@ -961,7 +961,7 @@ def sync_endpoint(displays):
 # --------------------------------------------------------------------------
 
 RECEIVER_PORT = 8095
-receiver_state = {"proc": None, "sent": None, "last_start": 0.0, "warned": 0.0, "update_failed": 0.0}
+receiver_state = {"proc": None, "sent": None, "last_start": 0.0, "warned": 0.0, "update_failed": 0.0, "ndi_error": None}
 
 
 def receiver_mode():
@@ -1039,6 +1039,113 @@ def receiver_call(method, path, body=None, timeout=1.5):
         return None
 
 
+# --------------------------------------------------------------------------
+# How the receiver takes its NDI streams off the network (the editor's "NDI receive mode" for
+# this PC). NDI reads that from ndi-config.v1.json when a program starts. To set it for the
+# receiver alone, the dashboard writes a copy of this PC's NDI settings with the chosen mode into
+# a folder of its own and starts the receiver with NDI_CONFIG_DIR pointing there: the PC's own
+# file (the one NDI Access Manager edits) is never changed, and "as this PC is set" is the
+# receiver started without it.
+# --------------------------------------------------------------------------
+
+# mode -> receiving allowed over (reliable UDP, multi-TCP, plain UDP). NDI uses the first one
+# allowed, in that order; with none of them, a single TCP connection.
+NDI_RECEIVE_MODES = {"rudp": (True, False, False), "multitcp": (False, True, False), "udp": (False, False, True), "tcp": (False, False, False)}
+NDI_RECEIVER_DIR = LOG_DIR / "ndi-receiver"  # beside the logs: not part of the app, never in the way of an update
+
+
+def ndi_machine_config_file():
+    if IS_WINDOWS:
+        return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "NDI" / "ndi-config.v1.json"
+    return Path.home() / ".ndi" / "ndi-config.v1.json"
+
+
+def read_ndi_machine_config():
+    """This PC's NDI settings -> (dict, error). A PC with no file has NDI's defaults: ({}, None)."""
+    path = ndi_machine_config_file()
+    try:
+        with open(path, "r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}, None
+    except (OSError, ValueError) as exc:
+        return {}, "cannot read %s (%s)" % (path, exc)
+    return (data, None) if isinstance(data, dict) else ({}, "%s is not NDI settings" % path)
+
+
+def ndi_receive_mode_of(settings):
+    """Which receive mode NDI settings amount to: "rudp" (NDI's default), "multitcp", "udp", "tcp"."""
+    ndi = settings.get("ndi") if isinstance(settings.get("ndi"), dict) else {}
+
+    def allowed(kind, default):
+        recv = (ndi.get(kind) or {}).get("recv") if isinstance(ndi.get(kind), dict) else None
+        value = recv.get("enable") if isinstance(recv, dict) else None
+        return default if not isinstance(value, bool) else value
+    if allowed("rudp", True):
+        return "rudp"
+    if allowed("tcp", False):
+        return "multitcp"
+    return "udp" if allowed("unicast", False) else "tcp"
+
+
+def ndi_settings_with_mode(settings, mode):
+    """A copy of NDI settings with the receive mode set and everything else kept."""
+    out = json.loads(json.dumps(settings)) if isinstance(settings, dict) else {}
+    ndi = out.get("ndi") if isinstance(out.get("ndi"), dict) else {}
+    out["ndi"] = ndi
+    for kind, on in zip(("rudp", "tcp", "unicast"), NDI_RECEIVE_MODES[mode]):
+        section = ndi.get(kind) if isinstance(ndi.get(kind), dict) else {}
+        recv = section.get("recv") if isinstance(section.get("recv"), dict) else {}
+        recv["enable"] = on
+        section["recv"] = recv
+        ndi[kind] = section
+    # One PC per stream: never taken as multicast, whatever the sender offers.
+    multicast = ndi.get("multicast") if isinstance(ndi.get("multicast"), dict) else {}
+    recv = multicast.get("recv") if isinstance(multicast.get("recv"), dict) else {}
+    recv["enable"] = False
+    multicast["recv"] = recv
+    ndi["multicast"] = multicast
+    return out
+
+
+def receiver_ndi_wanted():
+    """(mode, the settings file's text) the receiver should run with; ("", "") = as this PC is set."""
+    mode = cfg("ndi_receive") or ""
+    if mode not in NDI_RECEIVE_MODES:
+        return "", ""
+    settings, _ = read_ndi_machine_config()
+    return mode, json.dumps(ndi_settings_with_mode(settings, mode), indent=2, sort_keys=True)
+
+
+def receiver_ndi_environment():
+    """The environment to start the receiver in, and what it was started with (mode + settings)."""
+    env = os.environ.copy()
+    env.pop("NDI_CONFIG_DIR", None)
+    mode, text = receiver_ndi_wanted()
+    if mode:
+        try:
+            NDI_RECEIVER_DIR.mkdir(parents=True, exist_ok=True)
+            (NDI_RECEIVER_DIR / "ndi-config.v1.json").write_text(text, encoding="utf-8")
+            env["NDI_CONFIG_DIR"] = str(NDI_RECEIVER_DIR)
+        except OSError as exc:
+            # Remembered as started with it all the same, so it isn't restarted over and over; the
+            # check-in says what went wrong.
+            receiver_state["ndi_error"] = "could not write the receiver's NDI settings (%s): it runs as this PC is set" % exc
+            log.error("Could not write the receiver's NDI settings (%s); it starts as this PC is set", exc)
+            return env, mode + text
+    receiver_state["ndi_error"] = None
+    return env, mode + text
+
+
+def ndi_report():
+    """For the check-in: how this PC's own NDI settings receive, and what the receiver was given."""
+    settings, error = read_ndi_machine_config()
+    report = {"pcMode": ndi_receive_mode_of(settings), "receiverMode": (cfg("receiver_ndi_started") or "").split("{")[0]}
+    if error or receiver_state.get("ndi_error"):
+        report["error"] = receiver_state.get("ndi_error") or error
+    return report
+
+
 def start_receiver():
     """Starts the receiver unless it answers already. True when it's up."""
     if receiver_call("GET", "/health"):
@@ -1055,11 +1162,15 @@ def start_receiver():
     LOG_DIR.mkdir(exist_ok=True)
     out = open(LOG_DIR / "mosaic-receiver.log", "ab")
     args = [exe, "--port", str(RECEIVER_PORT)]
-    log.info("Starting Mosaic Receiver: %s", " ".join(args))
+    env, ndi_started = receiver_ndi_environment()
+    log.info("Starting Mosaic Receiver: %s (NDI receive mode: %s)", " ".join(args), ndi_started.split("{")[0] or "as this PC is set")
+    with config_lock:
+        config["receiver_ndi_started"] = ndi_started
+    save_config()
     receiver_state["last_start"] = time.time()
     receiver_state["sent"] = None  # a new process needs its displays again
     try:
-        kwargs = dict(cwd=str(Path(exe).parent), stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True)
+        kwargs = dict(cwd=str(Path(exe).parent), stdin=subprocess.DEVNULL, stdout=out, stderr=out, close_fds=True, env=env)
         if IS_WINDOWS:
             receiver_state["proc"] = subprocess.Popen(args, creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, **kwargs)
         else:
@@ -1144,9 +1255,20 @@ def sync_receiver(displays=None):
         with config_lock:
             config["receiver_displays"] = receiver_displays([d for d in displays if d.get("stream")])
         save_config()
+    endpoint = endpoint_state["endpoint"] or {}
+    # The NDI receive mode chosen for this PC in the editor (kept, so it holds after a reboot with
+    # the engine away). NDI reads it when a program starts: a change restarts the receiver once.
+    if "ndiReceive" in endpoint and (endpoint.get("ndiReceive") or "") != (cfg("ndi_receive") or ""):
+        with config_lock:
+            config["ndi_receive"] = endpoint.get("ndiReceive") or ""
+        save_config()
+    mode, text = receiver_ndi_wanted()
+    if mode + text != (cfg("receiver_ndi_started") or "") and receiver_call("GET", "/health") \
+            and time.time() - receiver_state["last_start"] >= 10:
+        log.info("NDI receive mode is now %s: restarting the Mosaic Receiver", mode or "as this PC is set")
+        stop_receiver()
     if not start_receiver():
         return
-    endpoint = endpoint_state["endpoint"] or {}
     identify = bool(endpoint.get("identify"))
     wanted = {"displays": identify_displays() if identify else cfg("receiver_displays") or [],
               "flashTest": bool(endpoint.get("flashTest")) and not identify, "plainScaling": bool(endpoint.get("plainScaling")), "bufferMs": int(endpoint.get("bufferMs") or 0)}
@@ -1331,6 +1453,7 @@ def endpoint_checkin():
             "appVersion": app_version(), "update": cfg("update_result") or {}}
     if net_state["rates"]:
         body["net"] = net_state["rates"]
+    body["ndi"] = ndi_report()
     if receiver_mode():
         panels_now, rx = receiver_panels()
         body["panels"] = panels_now

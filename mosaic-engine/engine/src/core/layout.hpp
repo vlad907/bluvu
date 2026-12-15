@@ -198,6 +198,10 @@ struct Endpoint {
     std::string player = "studio_monitor";  // what shows the streams there: "studio_monitor" or "mosaic" (Mosaic Receiver)
     bool flashTest = false;                 // Mosaic Receiver: flash every display white on frames divisible by 30
     bool plainScaling = false;              // Mosaic Receiver: enlarge pictures with plain bilinear filtering instead of bicubic
+    // Mosaic Receiver: how it takes its NDI streams off the network. "" = as that PC's own NDI
+    // settings say (NDI's default is reliable UDP); "rudp", "multitcp", "udp" or "tcp" set it
+    // for the receiver alone.
+    std::string ndiReceive;
     std::vector<EndpointDisplay> displays;
 };
 
