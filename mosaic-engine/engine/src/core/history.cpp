@@ -112,6 +112,39 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
     };
     network(cur, "server", "the media server");
 
+    // ---- graphics cards: too close to their limit, or slowed down to protect themselves ----
+    // `limit`: the most the card may run at, as the card itself says (0: it doesn't; then 85 °C,
+    // which suits most cards). Cards differ: one built to sit at 86 °C isn't overheating there.
+    auto hot = [&](const std::string& key, const char* kind, const std::string& who, const std::string& card, double tempC, double limit) {
+        double on = limit > 0 ? limit - 3 : 85, off = limit > 0 ? limit - 7 : 78;
+        flag(out, st, "hot:" + key, tempC, on, off, kind, who, card + " is at " + num(tempC) + " °C" + (limit > 0 ? ", close to its limit of " + num(limit) + " °C" : ""),
+             card + " is back down to " + num(tempC) + " °C");
+    };
+    // `pct`: the share of the last ten minutes it was slowed in. A card holding its target
+    // temperature is nudged now and then, which is how it is meant to work: an event from 5 %,
+    // or at once when the card's own hardware stepped in. Over below 1 %.
+    auto slowed = [&](const std::string& key, const std::string& who, const std::string& card, const json& why, double pct, double tempC, double target) {
+        std::string reasons;
+        bool hardware = false;
+        if (why.is_array())
+            for (auto& w : why) {
+                if (!w.is_string()) continue;
+                std::string r = w.get<std::string>();
+                reasons += (reasons.empty() ? "" : ", ") + r;
+                if (r == "thermal (hardware)" || r == "hardware slowdown") hardware = true;
+            }
+        flag(out, st, "throttle:" + key, hardware && pct > 0 ? 100.0 : pct, 5, 1, "heat", who,
+             card + " was slowed down for " + num(pct, 1) + " % of the last ten minutes (" + (reasons.empty() ? "no reason given" : reasons) + "), at " + num(tempC) + " °C" +
+                 (target > 0 ? " (it aims to hold " + num(target) + " °C)" : ""),
+             card + " is no longer being slowed down");
+    };
+    for (auto& g : listOf(cur, "gpus")) {
+        std::string card = "the media server's " + g.value("name", "graphics card") + " (card " + num(g.value("index", 0)) + ")";
+        std::string key = "server:" + num(g.value("index", 0));
+        slowed(key, "media server", card, g.value("throttle", json::array()), g.value("throttledPct", 0.0), g.value("tempC", 0.0), g.value("tempTargetC", 0.0));
+        hot(key, "heat", "media server", card, g.value("tempC", 0.0), g.value("tempLimitC", 0.0));
+    }
+
     // ---- inputs ----
     auto was = byKey(listOf(prev, "inputs"), "name");
     for (auto& in : listOf(cur, "inputs")) {
@@ -211,8 +244,8 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
             add("receiver", name, name + " went from version " + before->value("version", "") + " to " + r.value("version", ""));
         if (!r.value("online", false)) continue;
         network(r, host, name);
-        flag(out, st, "hot:" + host, r.value("gpuTempC", 0.0), 85, 78, "receiver", name, name + "'s GPU is at " + num(r.value("gpuTempC", 0.0)) + " °C",
-             name + "'s GPU is back down to " + num(r.value("gpuTempC", 0.0)) + " °C");
+        hot(host, "receiver", name, name + "'s GPU", r.value("gpuTempC", 0.0), r.value("gpuTempLimitC", 0.0));
+        if (r.contains("gpuThrottledPct")) slowed(host, name, name + "'s graphics card", r.value("gpuThrottle", json::array()), r.value("gpuThrottledPct", 0.0), r.value("gpuTempC", 0.0), r.value("gpuTempTargetC", 0.0));
         double spread = r.value("spreadMs", 0.0);
         flag(out, st, "spread:" + host, spread, 8, 4, "sync", name, name + "'s screens show the same frame " + num(spread, 1) + " ms apart",
              name + "'s screens are back within " + num(spread, 1) + " ms of each other");

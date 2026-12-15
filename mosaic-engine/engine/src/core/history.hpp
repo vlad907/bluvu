@@ -32,10 +32,11 @@ struct HistoryState {
 
 // The events between two snapshots (`prev` null: the first one). A snapshot is
 //   {t, cpu: {machine, engine},
+//    gpus:      [{index, name, tempC, tempMaxC, tempLimitC, tempTargetC, util, clockMHz, throttledPct, throttle: [why]}],
 //    inputs:    [{name, signal, w, h, fps, dropped}],
 //    canvases:  [{id, name, up, fps, target, gpuMs, restarts, error, syncMs,
 //                 outputs: [{id, name, kind: ndi|display, fps, conn, dropped, open, error}]}],
-//    receivers: [{host, name, online, version, fps, hz, spreadMs, gpuTempC, freezesTotal,
+//    receivers: [{host, name, online, version, fps, hz, spreadMs, gpuTempC, gpuTempLimitC, gpuTempTargetC, gpuThrottledPct, gpuThrottle: [why], freezesTotal,
 //                 freezes: [{at, cause, detail, ms}]}]}
 // Each event is {kind, where, text} plus what belongs to it.
 std::vector<nlohmann::json> deriveEvents(const nlohmann::json& prev, const nlohmann::json& cur, HistoryState& state);

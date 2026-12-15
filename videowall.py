@@ -1520,7 +1520,7 @@ def run_in_background(fn, *args):
 # display driver reported to Windows, and when the screens changed. GET /api/diagnostics has it
 # all (with the receiver's own log); the check-in carries a summary.
 
-diag = {"gpu": deque(maxlen=600), "gpu_error": None, "events": [], "events_error": None,
+diag = {"gpu": deque(maxlen=600), "gpu_error": None, "gpu_limits": {}, "events": [], "events_error": None,
         "screen_changes": deque(maxlen=50), "screens": None}
 
 # NVML clock-throttle reason bits that mean the GPU was slowed down (idle and app clocks aren't).
@@ -1555,12 +1555,32 @@ def gpu_loop():
     if nvml.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(handle)) != 0:
         diag["gpu_error"] = "NVML found no GPU"
         return
+    try:
+        diag["gpu_limits"] = read_gpu_limits(nvml, handle)
+    except Exception:  # an older driver without the call: the card's limits stay unknown
+        pass
     while True:
         try:
             sample_gpu(nvml, handle)
         except Exception as exc:  # a driver update can pull NVML away: report it, keep trying
             diag["gpu_error"] = "GPU sampling failed (%s)" % exc
         time.sleep(1)
+
+
+# The card's own temperature limits (they differ by model: a card built to sit at 86 °C isn't
+# overheating there). NVML threshold kinds: 1 = clocks are cut hard, 3 = the most it may run at,
+# 5 = what its fan and driver aim to hold.
+GPU_LIMIT_KINDS = {"tempSlowdownC": 1, "tempMaxC": 3, "tempTargetC": 5}
+
+
+def read_gpu_limits(nvml, handle):
+    import ctypes
+    limits = {}
+    for name, kind in GPU_LIMIT_KINDS.items():
+        value = ctypes.c_uint()
+        if nvml.nvmlDeviceGetTemperatureThreshold(handle, kind, ctypes.byref(value)) == 0 and 30 <= value.value <= 130:
+            limits[name] = value.value
+    return limits
 
 
 def sample_gpu(nvml, handle):
@@ -1596,7 +1616,17 @@ def gpu_summary():
             "utilAvg60": round(sum(g["util"] for g in samples) / len(samples)),
             "memUsedMB": now["memUsedMB"], "memTotalMB": now["memTotalMB"], "tempC": now["tempC"],
             "tempMax60": max(g["tempC"] for g in samples), "clockMHz": now["clockMHz"], "pstate": now["pstate"],
-            "throttle60": sorted({r for g in samples for r in g["throttle"]})}
+            "throttle60": sorted({r for g in samples for r in g["throttle"]}), **gpu_throttling(list(diag["gpu"])), **diag["gpu_limits"]}
+
+
+def gpu_throttling(samples):
+    """Over all the samples kept (ten minutes): why the card was slowed down to protect itself,
+    and in what share of them. Never rounded down to nothing: once in ten minutes still shows."""
+    slowed = [g for g in samples if g["throttle"]]
+    pct = 100.0 * len(slowed) / len(samples) if samples else 0.0
+    return {"throttle600": sorted({r for g in slowed for r in g["throttle"]}),
+            "throttledPct600": max(0.1, round(pct, 1)) if slowed else 0.0,
+            "clockMin600": min((g["clockMHz"] for g in samples), default=0)}
 
 
 # Windows logs that tell about the display stack: the NVIDIA driver (resets, errors), the

@@ -83,6 +83,7 @@ set(ENGINE_SOURCES
   engine/src/util/realtime.cpp
   engine/src/util/cpu_usage.cpp
   engine/src/util/net_usage.cpp
+  engine/src/util/gpu_health.cpp
   engine/src/io/video_file.cpp
   engine/src/audio/audio_ring.cpp
   engine/src/audio/audio_outputs.cpp

@@ -30,6 +30,7 @@
 #include "core/history.hpp"
 #include "core/layout_store.hpp"
 #include "io/video_io.hpp"
+#include "util/gpu_health.hpp"
 #include "util/net_usage.hpp"
 #include "util/cpu_usage.hpp"
 #include "util/image.hpp"
@@ -668,6 +669,8 @@ struct HttpApi::Impl {
     // layout's receiving PCs show the same frame (ms), or -1.
     std::vector<NetCounters> netBefore;
     double netBeforeAt = 0;
+    // This machine's NVIDIA cards: heat, and whether one is being slowed down (util/gpu_health.hpp).
+    GpuHealth gpuHealth;
 
     json vitalsNow(const std::function<double(const Layout&)>& syncOf) {
         json snap = {{"t", nowSeconds()}};
@@ -681,6 +684,7 @@ struct HttpApi::Impl {
             netBefore = std::move(net);
             netBeforeAt = at;
         }
+        if (json cards = gpuHealth.summary(); !cards.empty()) snap["gpus"] = cards;
         std::map<std::string, json> inputs;  // by name: every canvas receives each input itself
         json canvasList = json::array(), receivers = json::array();
         std::set<std::string> seenHosts;
@@ -754,6 +758,19 @@ struct HttpApi::Impl {
                 if (online && gpu.is_object() && gpu.contains("tempC") && gpu["tempC"].is_number()) {
                     r["gpuTempC"] = gpu.value("tempC", 0.0);
                     if (gpu.contains("util") && gpu["util"].is_number()) r["gpuUtil"] = gpu.value("util", 0.0);
+                    // Slowed down to protect itself (heat, a power cap): why, and for how much of
+                    // the last ten minutes. An older dashboard only says why, over the last minute.
+                    json why = gpu.contains("throttle600") ? gpu["throttle600"] : gpu.value("throttle60", json::array());
+                    if (why.is_array()) {
+                        r["gpuThrottle"] = why;
+                        r["gpuThrottledPct"] = gpu.contains("throttledPct600") && gpu["throttledPct600"].is_number() ? gpu.value("throttledPct600", 0.0) : (why.empty() ? 0.0 : 0.1);
+                    }
+                    if (gpu.contains("clockMHz") && gpu["clockMHz"].is_number()) r["gpuClockMHz"] = gpu.value("clockMHz", 0.0);
+                    // The card's own limits: the most it may run at (else where it is cut hard), and what it aims to hold.
+                    double limit = gpu.contains("tempMaxC") && gpu["tempMaxC"].is_number() ? gpu.value("tempMaxC", 0.0) : 0.0;
+                    if (limit <= 0 && gpu.contains("tempSlowdownC") && gpu["tempSlowdownC"].is_number()) limit = gpu.value("tempSlowdownC", 0.0);
+                    if (limit > 0) r["gpuTempLimitC"] = limit;
+                    if (gpu.contains("tempTargetC") && gpu["tempTargetC"].is_number()) r["gpuTempTargetC"] = gpu.value("tempTargetC", 0.0);
                 }
                 if (online && last.contains("net") && last["net"].is_object()) r["net"] = last["net"];
                 receivers.push_back(r);
@@ -2168,6 +2185,7 @@ struct HttpApi::Impl {
         // The history: a snapshot of everything every 5 s (its events are written as they happen,
         // the vitals in full every half minute).
         history.event("server", "media server", "the engine started (version " + gitVersion(appDir) + ")", nowSeconds());
+        gpuHealth.start();
         historyThread = std::thread([this, groupSync] {
             nameThread("history");
             auto syncOf = [&](const Layout& l) {

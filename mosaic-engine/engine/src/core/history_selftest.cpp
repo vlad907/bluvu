@@ -129,6 +129,51 @@ int historySelfTest() {
         check(deriveEvents(over, none, ns).empty(), "a machine that reports no network figures is no event");
     }
 
+    // Graphics cards. One holding its target temperature is nudged now and then: no event. One
+    // slowed down much of the time, or by its own hardware, is: said once, and once when over.
+    // And "hot" goes by the card's own limit where it gives one.
+    {
+        HistoryState hs;
+        auto cool = [&](double t) {
+            json j = snap(t);
+            j["gpus"] = json::array({{{"index", 0}, {"name", "Quadro P4000"}, {"tempC", 70.0}, {"throttledPct", 0.0}, {"throttle", json::array()}},
+                                     {{"index", 1}, {"name", "Quadro P4000"}, {"tempC", 72.0}, {"throttledPct", 0.0}, {"throttle", json::array()}}});
+            j["receivers"][0]["gpuThrottledPct"] = 0.0, j["receivers"][0]["gpuThrottle"] = json::array();
+            j["receivers"][0]["gpuTempLimitC"] = 94.0, j["receivers"][0]["gpuTempTargetC"] = 86.0;
+            return j;
+        };
+        json c0 = cool(3000), target = cool(3003), hot = cool(3005), still = cool(3010), over = cool(3015);
+        // A card with a 94 °C limit sitting at its 86 °C target, nudged in 0.3 % of the time.
+        target["receivers"][0]["gpuTempC"] = 86.0, target["receivers"][0]["gpuThrottledPct"] = 0.3, target["receivers"][0]["gpuThrottle"] = json::array({"thermal (driver)"});
+        deriveEvents(json(), c0, hs);
+        check(deriveEvents(c0, cool(3001), hs).empty(), "cards that aren't slowed down are no event");
+        check(deriveEvents(c0, target, hs).empty(), "a card holding its target temperature, well under its limit, is no event");
+        hot["gpus"][1]["tempC"] = 84.0, hot["gpus"][1]["throttledPct"] = 0.2, hot["gpus"][1]["throttle"] = json::array({"thermal (hardware)"});
+        hot["receivers"][0]["gpuTempC"] = 87.0, hot["receivers"][0]["gpuThrottledPct"] = 12.5, hot["receivers"][0]["gpuThrottle"] = json::array({"thermal (driver)"});
+        auto on = deriveEvents(target, hot, hs);
+        check(on.size() == 2 && has(on, "heat", "the media server's Quadro P4000 (card 1) was slowed down for 0.2 % of the last ten minutes (thermal (hardware)), at 84 °C") &&
+                  has(on, "heat", "rcv00's graphics card was slowed down for 12.5 % of the last ten minutes (thermal (driver)), at 87 °C (it aims to hold 86 °C)"),
+              "a card slowed down much of the time, or by its own hardware, is an event");
+        still["gpus"][1] = hot["gpus"][1], still["receivers"][0] = hot["receivers"][0];
+        still["receivers"][0]["gpuThrottledPct"] = 3.0;
+        still["gpus"][0]["throttledPct"] = 100.0, still["gpus"][0]["throttle"] = json::array({"power cap"});
+        auto more = deriveEvents(hot, still, hs);
+        check(more.size() == 1 && has(more, "heat", "(card 0) was slowed down for 100.0 % of the last ten minutes (power cap), at 70 °C"), "while it lasts it isn't said again; another card and another reason are");
+        over["gpus"][0] = still["gpus"][0];
+        auto off = deriveEvents(still, over, hs);
+        check(off.size() == 2 && has(off, "heat", "(card 1) is no longer being slowed down") && has(off, "heat", "rcv00's graphics card is no longer being slowed down"), "and its end is an event");
+        json old = snap(3020);
+        old["gpus"] = over["gpus"];
+        check(deriveEvents(over, old, hs).empty(), "a PC whose dashboard doesn't report it is no event");
+        json burning = cool(3025);
+        burning["gpus"][0] = over["gpus"][0], burning["gpus"][1]["tempC"] = 88.0, burning["receivers"][0]["gpuTempC"] = 88.0;
+        auto b1 = deriveEvents(old, burning, hs);
+        check(b1.size() == 1 && has(b1, "heat", "the media server's Quadro P4000 (card 1) is at 88 °C"), "with no limit given, 85 °C is hot; a card with a 94 °C limit isn't hot at 88");
+        json near = burning;
+        near["t"] = 3030, near["receivers"][0]["gpuTempC"] = 92.0;
+        check(has(deriveEvents(burning, near, hs), "receiver", "rcv00's GPU is at 92 °C, close to its limit of 94 °C"), "and is hot within 3 °C of its own limit");
+    }
+
     // On disk: written, read back, filtered; and a freeze isn't written again after a restart.
     auto dir = std::filesystem::temp_directory_path() / "mosaic-history-selftest";
     std::error_code ec;

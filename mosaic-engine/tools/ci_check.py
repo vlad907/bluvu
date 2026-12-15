@@ -954,6 +954,11 @@ nn = subprocess.run([args.engine, "--net-self-test"], capture_output=True, text=
 print("".join("  " + line + "\n" for line in nn.stdout.splitlines()), end="", flush=True)
 check(nn.returncode == 0 and "all passed" in nn.stdout, "bytes in and out, multicast and broadcast apart, discards; and this machine's own adapters")
 
+print("graphics cards slowed down by heat are noticed:", flush=True)
+tt = subprocess.run([args.engine, "--heat-self-test"], capture_output=True, text=True, timeout=60)
+print("".join("  " + line + "\n" for line in tt.stdout.splitlines()), end="", flush=True)
+check(tt.returncode == 0 and "all passed" in tt.stdout, "why a card was slowed down and for how much of the last ten minutes; and this machine's cards are read, or it says why not")
+
 print("the history records what happened:", flush=True)
 hh = subprocess.run([args.engine, "--history-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in hh.stdout.splitlines()), end="", flush=True)
