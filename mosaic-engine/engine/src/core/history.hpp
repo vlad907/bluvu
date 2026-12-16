@@ -10,6 +10,7 @@
 #pragma once
 
 #include <filesystem>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <set>
@@ -26,14 +27,32 @@ struct HistoryState {
         double since = 0, lowest = 0;
     };
     std::map<std::string, Slow> slow;      // canvas id -> behind since
+    std::map<std::string, Slow> shortInputs;  // input name -> delivering too few frames since
     std::set<std::string> seenFreezes;     // receiver host + when + what: already recorded
     std::set<std::string> flags;           // conditions that are on now (hot GPU, screens apart, busy CPU)
+};
+
+// What an input really delivers: frames counted over the last minute, not a momentary reading.
+// A box that sends 54 frames a second instead of 60 shows as stutter on every screen it is on,
+// while its momentary rate swings above and below 60 and says nothing.
+class InputRate {
+public:
+    // `from`: which receiver the count is from (it starts over when that changes); `frames`:
+    // its running count. Frames a second over up to the last minute, or -1 while there are
+    // under 20 seconds to go by.
+    double add(const std::string& from, double t, int64_t frames);
+    void reset() { points_.clear(); }
+
+private:
+    std::string from_;
+    std::deque<std::pair<double, int64_t>> points_;
 };
 
 // The events between two snapshots (`prev` null: the first one). A snapshot is
 //   {t, cpu: {machine, engine},
 //    gpus:      [{index, name, tempC, tempMaxC, tempLimitC, tempTargetC, util, clockMHz, throttledPct, throttle: [why]}],
-//    inputs:    [{name, signal, w, h, fps, dropped}],
+//    inputs:    [{name, signal, w, h, fps, dropped, got, sent}],   (got: frames a second really delivered over
+//                 the last minute; sent: what the source says it sends. Either may be missing.)
 //    canvases:  [{id, name, up, fps, target, gpuMs, restarts, error, syncMs,
 //                 outputs: [{id, name, kind: ndi|display, fps, conn, dropped, open, error}]}],
 //    receivers: [{host, name, online, version, fps, hz, spreadMs, gpuTempC, gpuTempLimitC, gpuTempTargetC, gpuThrottledPct, gpuThrottle: [why], freezesTotal,

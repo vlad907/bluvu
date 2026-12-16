@@ -671,6 +671,7 @@ struct HttpApi::Impl {
     // layout's receiving PCs show the same frame (ms), or -1.
     std::vector<NetCounters> netBefore;
     double netBeforeAt = 0;
+    std::map<std::string, InputRate> inputRates;  // by input name (history thread only)
     // This machine's NVIDIA cards: heat, and whether one is being slowed down (util/gpu_health.hpp).
     GpuHealth gpuHealth;
 
@@ -733,6 +734,13 @@ struct HttpApi::Impl {
                     if (in.value("w", 0) == 0 && s.value("width", 0) > 0) in["w"] = s.value("width", 0), in["h"] = s.value("height", 0);
                     in["fps"] = std::max(in.value("fps", 0.0), std::round(s.value("inputFps", 0.0) * 10) / 10);
                     in["dropped"] = in.value("dropped", int64_t{0}) + s.value("framesDropped", int64_t{0});
+                    // The count its rate is worked out from: one canvas's own receiver (the first that
+                    // isn't idling), since each canvas counts from when it started.
+                    if (!in.contains("from") && !e.value("idle", false) && s.contains("framesReceived")) {
+                        in["from"] = id + ":" + s.value("id", "");
+                        in["frames"] = s.value("framesReceived", int64_t{0});
+                        if (s.value("sentFps", 0.0) > 0) in["sent"] = std::round(s.value("sentFps", 0.0) * 100) / 100;
+                    }
                 }
             }
             if (double sync = syncOf(*l); sync >= 0) c["syncMs"] = sync;
@@ -779,7 +787,18 @@ struct HttpApi::Impl {
             }
         }
         json inputList = json::array();
-        for (auto& [name, in] : inputs) inputList.push_back(in);
+        for (auto& [name, in] : inputs) {
+            // What it really delivered over the last minute.
+            if (in.contains("from") && in.value("signal", "") != "lost") {
+                double got = inputRates[name].add(in.value("from", ""), snap.value("t", nowSeconds()), in.value("frames", int64_t{0}));
+                if (got >= 0) in["got"] = std::round(got * 10) / 10;
+            } else {
+                inputRates[name].reset();
+            }
+            in.erase("from");
+            in.erase("frames");
+            inputList.push_back(in);
+        }
         snap["inputs"] = inputList;
         snap["canvases"] = canvasList;
         snap["receivers"] = receivers;

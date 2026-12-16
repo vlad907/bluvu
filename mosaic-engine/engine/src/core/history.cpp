@@ -82,6 +82,16 @@ std::string localTimeText(double unixTime) {
     return buf;
 }
 
+double InputRate::add(const std::string& from, double t, int64_t frames) {
+    if (from != from_ || (!points_.empty() && (frames < points_.back().second || t <= points_.back().first))) points_.clear();
+    from_ = from;
+    points_.push_back({t, frames});
+    while (points_.size() > 1 && t - points_[1].first >= 60) points_.pop_front();
+    double span = t - points_.front().first;
+    if (span < 20) return -1;
+    return double(frames - points_.front().second) / span;
+}
+
 std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& st) {
     std::vector<json> out;
     const double now = cur.value("t", 0.0);
@@ -159,6 +169,26 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
             add("input", name, name + " changed from " + std::to_string(w0) + "x" + std::to_string(h0) + " to " + std::to_string(w) + "x" + std::to_string(h));
         int64_t dropped = in.value("dropped", int64_t{0}) - before.value("dropped", int64_t{0});
         if (dropped > 0) add("input", name, name + ": " + std::to_string(dropped) + " frame" + (dropped == 1 ? "" : "s") + " dropped on the way in");
+
+        // Delivering fewer frames than it says it sends: one event when it starts (under 96 %),
+        // one when it's over (98.5 % again), with how long and how low. Not while its signal is lost.
+        auto shortOf = st.shortInputs.find(name);
+        double got = in.value("got", -1.0), sent = in.value("sent", 0.0);
+        if (sig == "lost" || got < 0 || sent <= 0) {
+            if (sig == "lost" && shortOf != st.shortInputs.end()) st.shortInputs.erase(shortOf);
+        } else if (got < sent * 0.96) {
+            if (shortOf == st.shortInputs.end()) {
+                st.shortInputs[name] = {now, got};
+                add("input", name, name + " is delivering " + num(got, 1) + " of " + num(sent) + " frames a second");
+            } else {
+                shortOf->second.lowest = std::min(shortOf->second.lowest, got);
+            }
+        } else if (shortOf != st.shortInputs.end() && got >= sent * 0.985) {
+            double secs = now - shortOf->second.since;
+            add("input", name, name + " is back to delivering " + num(got, 1) + " frames a second after " + (secs >= 120 ? num(secs / 60) + " min" : num(secs) + " s") + " (lowest " +
+                                   num(shortOf->second.lowest, 1) + ")");
+            st.shortInputs.erase(shortOf);
+        }
     }
 
     // ---- canvases ----

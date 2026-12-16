@@ -57,6 +57,49 @@ int historySelfTest() {
     e = deriveEvents(a, d, st);
     check(e.size() == 1 && has(e, "input", "7 frames dropped"), "frames dropped on the way in");
 
+    // An input delivering fewer frames than it says it sends.
+    {
+        InputRate rate;
+        check(rate.add("canvas-1:source-3", 0, 1000) < 0 && rate.add("canvas-1:source-3", 10, 1540) < 0, "an input's delivered rate waits for 20 seconds of counting");
+        double got = rate.add("canvas-1:source-3", 30, 2620);
+        check(got > 53.9 && got < 54.1, "then it is the frames counted over the time, 54 a second here");
+        for (int t = 35; t <= 120; t += 5) got = rate.add("canvas-1:source-3", t, 2620 + (t - 30) * 60);
+        check(got > 59.9 && got < 60.1, "and only the last minute counts");
+        check(rate.add("canvas-2:source-3", 125, 50) < 0, "the count starts over when it comes from another canvas");
+        check(rate.add("canvas-2:source-3", 150, 20) < 0, "or when the count itself starts over");
+
+        HistoryState in;
+        auto with = [&](double t, double delivered, const char* signal = "ok") {
+            json s = snap(t);
+            s["inputs"][0]["sent"] = 59.94, s["inputs"][0]["signal"] = signal;
+            if (delivered >= 0) s["inputs"][0]["got"] = delivered;
+            return s;
+        };
+        json i0 = with(0, 59.9);
+        deriveEvents(nullptr, i0, in);
+        json i1 = with(5, 58.0);
+        check(deriveEvents(i0, i1, in).empty(), "an input a little under its rate is not an event");
+        json i2 = with(10, 53.9);
+        auto ev = deriveEvents(i1, i2, in);
+        check(ev.size() == 1 && has(ev, "input", "BOX1 is delivering 53.9 of 60 frames a second"), "an input delivering too few frames is one event");
+        json i3 = with(15, 50.8);
+        check(deriveEvents(i2, i3, in).empty(), "still short: no more events");
+        json i4 = with(20, 58.2);
+        check(deriveEvents(i3, i4, in).empty(), "nor while it is only part of the way back");
+        json i5 = with(310, 59.8);
+        ev = deriveEvents(i4, i5, in);
+        check(ev.size() == 1 && has(ev, "input", "BOX1 is back to delivering 59.8 frames a second after 5 min (lowest 50.8)"), "and one when it's over, with how long and how low");
+        json i6 = with(320, -1);
+        check(deriveEvents(i5, i6, in).empty(), "an input with no count yet says nothing");
+        json i7 = with(330, 40.0), i8 = with(335, 0.0, "lost");
+        deriveEvents(i6, i7, in);
+        ev = deriveEvents(i7, i8, in);
+        check(ev.size() == 1 && has(ev, "input", "lost its signal"), "losing its signal is its own event, not a second one about its rate");
+        json i9 = with(340, 59.9);
+        ev = deriveEvents(i8, i9, in);
+        check(ev.size() == 1 && has(ev, "input", "has its signal back"), "and the signal coming back isn't 'back to delivering'");
+    }
+
     json slow = snap(30);
     slow["canvases"][0]["fps"] = 21.0;
     e = deriveEvents(a, slow, st);
