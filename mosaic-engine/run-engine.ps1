@@ -108,10 +108,13 @@ while ($true) {
             $misses = 0
         } catch {
             $misses++
+            # No answer at all, or an answer that its canvases have stopped drawing (503).
+            $why = "not answering"
+            try { if ([int]$_.Exception.Response.StatusCode -eq 503) { $why = "answering but its canvases have stopped drawing" } } catch {}
             if ($misses -ge 6) {
                 # Said once per start, and the loop ends for certain: this used to be logged every
                 # few seconds for minutes while the engine it couldn't stop went on not answering.
-                Note "engine not answering for 30 s; restarting it"
+                Note "engine $why for 30 s; restarting it"
                 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
                 $giveUp = $true
             }

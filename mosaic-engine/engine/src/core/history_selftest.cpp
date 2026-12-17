@@ -100,6 +100,14 @@ int historySelfTest() {
         check(ev.size() == 1 && has(ev, "input", "has its signal back"), "and the signal coming back isn't 'back to delivering'");
     }
 
+    {
+        DrawWatch w;
+        check(w.add(100, 500, 10) == 0 && w.add(105, 800, 15) == 0, "a canvas that draws has been still for no time");
+        check(w.add(110, 800, 20) == 5 && w.add(140, 800, 50) == 35, "one whose count stands still: for how long");
+        check(w.add(145, 3, 2) == 0, "a canvas that started again starts over");
+        check(w.add(150, 3, 7) == 5 && w.add(155, 9, 12) == 0, "and drawing again ends it");
+    }
+
     json slow = snap(30);
     slow["canvases"][0]["fps"] = 21.0;
     e = deriveEvents(a, slow, st);

@@ -672,6 +672,14 @@ struct HttpApi::Impl {
     std::vector<NetCounters> netBefore;
     double netBeforeAt = 0;
     std::map<std::string, InputRate> inputRates;  // by input name (history thread only)
+    // Canvases that stopped drawing while the engine itself goes on answering (a call into
+    // Windows that never returned, as when a monitor was switched off on 2026-12-16 and every
+    // canvas stood still for eight hours). /api/health then says so, and the watchdog
+    // (run-engine.ps1) starts the engine again.
+    std::map<std::string, DrawWatch> drawWatch;  // by canvas (history thread only)
+    std::mutex stalledMutex;
+    std::string stalled;  // "" or what stands still, for /api/health
+    double stallSeconds = 30;
     // This machine's NVIDIA cards: heat, and whether one is being slowed down (util/gpu_health.hpp).
     GpuHealth gpuHealth;
 
@@ -689,6 +697,8 @@ struct HttpApi::Impl {
         }
         if (json cards = gpuHealth.summary(); !cards.empty()) snap["gpus"] = cards;
         std::map<std::string, json> inputs;  // by name: every canvas receives each input itself
+        std::string still;
+        std::set<std::string> drawing;
         json canvasList = json::array(), receivers = json::array();
         std::set<std::string> seenHosts;
         for (auto& [id, run] : canvases.all()) {
@@ -706,6 +716,13 @@ struct HttpApi::Impl {
                 else if (!e.value("awake", "").empty()) c["awake"] = e.value("awake", "");
                 c["gpuMs"] = std::round(e.value("gpuMs", 0.0) * 10) / 10;
                 c["late"] = e.value("lateFrames", 0);
+                drawing.insert(id);
+                double quiet = drawWatch[id].add(snap.value("t", 0.0), e.value("frameId", uint64_t{0}), e.value("uptimeSec", 0.0));
+                if (quiet >= stallSeconds && !run->engine->failed()) {
+                    c["stalledS"] = std::round(quiet);
+                    c["stage"] = e.value("stage", "");
+                    still += (still.empty() ? "" : "; ") + c.value("name", id) + " has drawn nothing for " + std::to_string(static_cast<int>(quiet)) + " s (it was " + e.value("stage", "?") + ")";
+                }
                 json outs = json::array();
                 for (auto& o : m.value("outputs", json::array())) {
                     if (!o.value("enabled", true)) continue;
@@ -785,6 +802,15 @@ struct HttpApi::Impl {
                 if (online && last.contains("net") && last["net"].is_object()) r["net"] = last["net"];
                 receivers.push_back(r);
             }
+        }
+        for (auto it = drawWatch.begin(); it != drawWatch.end();) it = drawing.count(it->first) ? std::next(it) : drawWatch.erase(it);
+        {
+            std::lock_guard l(stalledMutex);
+            if (!still.empty() && stalled.empty()) {
+                std::cerr << "[engine] " << still << "; saying so to the watchdog, which starts the engine again\n";
+                history.event("server", "media server", still + "; the watchdog starts the engine again", nowSeconds());
+            }
+            stalled = still;
         }
         json inputList = json::array();
         for (auto& [name, in] : inputs) {
@@ -879,7 +905,17 @@ struct HttpApi::Impl {
     void routes() {
         auto& s = server;
 
-        s.Get("/api/health", [](const httplib::Request&, httplib::Response& res) { sendJson(res, {{"ok", true}}); });
+        // Is the engine well? The watchdog (run-engine.ps1) asks every 5 s and starts the engine
+        // again after six failed answers: no answer at all, or 503 because a canvas stands still.
+        s.Get("/api/health", [this](const httplib::Request&, httplib::Response& res) {
+            std::string why;
+            {
+                std::lock_guard l(stalledMutex);
+                why = stalled;
+            }
+            if (why.empty()) return sendJson(res, {{"ok", true}});
+            sendJson(res, {{"ok", false}, {"stalled", why}}, 503);
+        });
 
         // ---- access: optional editor PIN and API key ----
         loadSecurity();
@@ -2085,6 +2121,17 @@ struct HttpApi::Impl {
             run->engine->simulateFailure();
             sendJson(res, {{"simulated", std::string(req.matches[1])}});
         }));
+        // Tests: the canvas's render thread stands still for ?seconds= (default 20), as if stuck in Windows.
+        s.Post(R"(/api/canvases/([A-Za-z0-9_\-]+)/simulate-hang)", guard([this](const httplib::Request& req, httplib::Response& res) {
+            auto run = canvases.get(req.matches[1]);
+            if (!run || !run->engine) return sendError(res, 404, "no such running canvas");
+            double seconds = 20;
+            try {
+                if (req.has_param("seconds")) seconds = std::clamp(std::stod(req.get_param_value("seconds")), 1.0, 120.0);
+            } catch (...) {}
+            run->engine->simulateHang(seconds);
+            sendJson(res, {{"held", std::string(req.matches[1])}, {"seconds", seconds}});
+        }));
         s.Delete(R"(/api/canvases/([A-Za-z0-9_\-]+))", guard([this](const httplib::Request& req, httplib::Response& res) {
             std::string id = req.matches[1];
             if (!store.snapshot(id)) return sendError(res, 404, "no such canvas");
@@ -2207,6 +2254,7 @@ struct HttpApi::Impl {
         // the vitals in full every half minute).
         history.event("server", "media server", "the engine started (version " + gitVersion(appDir) + ")", nowSeconds());
         gpuHealth.start();
+        if (const char* env = std::getenv("MOSAIC_STALL_SECONDS"); env && std::atof(env) >= 1) stallSeconds = std::atof(env);
         historyThread = std::thread([this, groupSync] {
             nameThread("history");
             auto syncOf = [&](const Layout& l) {

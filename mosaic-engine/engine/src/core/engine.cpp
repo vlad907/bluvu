@@ -261,6 +261,11 @@ void Engine::run() {
     auto lastTick = next - std::chrono::seconds(1);
     while (running_) {
         if (simulateFailure_) throw std::runtime_error("simulated GPU device loss (test)");
+        if (int ms = simulateHangMs_.exchange(0); ms > 0) {
+            stage_ = "held by a test";
+            for (auto until = Clock::now() + std::chrono::milliseconds(ms); running_ && Clock::now() < until;) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        stage_ = "getting ready for a frame";
         if (frameId_ % 60 == 0) {
             std::string lost = renderer_.deviceLost();
             if (!lost.empty()) return fail(lost);
@@ -282,7 +287,13 @@ void Engine::run() {
             next = Clock::now();
         }
         auto interval = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / (idle ? kIdleFps : layout->frameRate)));
-        if (frameId_ % 120 == 0) syncDisplays(*layout, true);  // monitors that weren't there: try again
+        // Monitors that weren't there: try again. Only a canvas that has a screen asks Windows
+        // about monitors at all: one that only sends streams has no reason to wait on it.
+        if (frameId_ % 120 == 0 && (!displays_.empty() || std::any_of(layout->outputs.begin(), layout->outputs.end(), [](const OutputConfig& o) { return !o.display.empty(); }))) {
+            stage_ = "asking Windows which monitors are on";
+            syncDisplays(*layout, true);
+            stage_ = "getting ready for a frame";
+        }
         if (ndi_ && Clock::now() >= senderRetryAt_) retrySenders();
 
         // A canvas with display outputs runs on its first monitor's refresh (a frame every
@@ -299,7 +310,9 @@ void Engine::run() {
         if (pace && paceHz > 0 && !idle) {
             int perFrame = std::max(1, static_cast<int>(std::lround(paceHz / layout->frameRate)));
             paced = true;
+            stage_ = "waiting for its monitor's refresh";
             for (int i = 0; i < perFrame && paced; ++i) paced = renderer_.waitDisplayVBlank(pace);
+            stage_ = "getting ready for a frame";
             // A monitor that is asleep, or whose output Windows has replaced, answers the wait
             // at once: without this the canvas would render as fast as it can (hundreds of
             // frames a second). Then the clock paces this frame instead.
@@ -335,7 +348,9 @@ void Engine::run() {
 
         uint64_t frameId = ++frameId_;
         double seconds = std::chrono::duration<double>(tick - start_).count();
+        stage_ = "drawing a frame";
         renderFrame(*layout, frameId, tick, seconds);
+        stage_ = "waiting for the next frame";
         frameMs_.add(msBetween(tick, Clock::now()));
         renderRate_.tick();
     }
@@ -547,7 +562,11 @@ void Engine::renderFrame(const Layout& layout, uint64_t frameId, Clock::time_poi
             renderer_.beginPass(target, layout.canvas.background.data());
             renderer_.drawTextured(src, u);
             renderer_.endPass();
-            renderer_.presentDisplay(d.id);
+            stage_ = "showing a frame on a monitor";
+            stage_ = "showing a frame on a monitor";
+        renderer_.presentDisplay(d.id);
+        stage_ = "drawing a frame";
+            stage_ = "drawing a frame";
             continue;
         }
         if (int(d.ring.size()) != held + 1 || d.ringW != st.width || d.ringH != st.height) {
@@ -1651,6 +1670,7 @@ json Engine::metrics() {
               {"targetFps", targetFps_.load()},
               {"renderFps", renderRate_.rate()},
               {"frameId", frameId_.load()},
+              {"stage", stage_.load()},
               {"encodeMs", encodeMs_.value()},
               {"gpuWaitMs", waitMs_.value()},
               {"gpuMs", gpuMs_.value()},

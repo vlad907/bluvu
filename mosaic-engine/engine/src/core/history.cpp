@@ -92,6 +92,13 @@ double InputRate::add(const std::string& from, double t, int64_t frames) {
     return double(frames - points_.front().second) / span;
 }
 
+double DrawWatch::add(double t, uint64_t frames, double up) {
+    if (up_ < 0 || frames != frames_ || up < up_) since_ = t;
+    frames_ = frames;
+    up_ = up;
+    return t - since_;
+}
+
 std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& st) {
     std::vector<json> out;
     const double now = cur.value("t", 0.0);

@@ -982,7 +982,7 @@ with tempfile.TemporaryDirectory() as tmp:
     json.dump(layout, open(f"{tmp}/layouts/ci.json", "w"))
     log = open(os.path.join(args.out, "engine-retry.log"), "w")
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci", "--port", str(args.port)],
-                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6"))
+                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4"))
     try:
         for _ in range(60):
             try:
@@ -1001,6 +1001,26 @@ with tempfile.TemporaryDirectory() as tmp:
         time.sleep(1.5)
         b = sent()
         check(all(b[i] > a[i] for i in a), "and sends frames on it")
+
+        # A canvas that stops drawing while the engine goes on answering: the watchdog must hear of it.
+        # (A monitor switched off at the venue left every canvas standing still for eight hours.)
+        print("a canvas that stops drawing:", flush=True)
+        def health():
+            try:
+                return 200, json.loads(get("/api/health", timeout=2)[1])
+            except urllib.error.HTTPError as ex:
+                return ex.code, json.loads(ex.read() or b"{}")
+            except Exception as ex:
+                return 0, {"error": str(ex)}
+        check(health() == (200, {"ok": True}), "a drawing engine says it is well")
+        main_canvas = call("GET", "/api/canvases")["canvases"][0]["id"]
+        call("POST", f"/api/canvases/{main_canvas}/simulate-hang?seconds=16", {})
+        unwell = wait_for(lambda: health()[0] == 503 and health(), timeout=14, every=0.5)
+        check(unwell and unwell[1].get("ok") is False and "has drawn nothing for" in unwell[1].get("stalled", "") and "held by a test" in unwell[1].get("stalled", ""),
+              f"standing still for a few seconds, it says it is not, with which canvas and what it was doing ({unwell})")
+        events = json.loads(get("/api/system/history?kind=events&tail=50")[1])["lines"]
+        check(any("has drawn nothing for" in str(e) for e in events), "and the history records it")
+        check(wait_for(lambda: health()[0] == 200, timeout=25, every=0.5), "drawing again, it says it is well again")
 
         # Tiles showing the same stream: the stream is copied to the GPU once, not once a tile.
         # (Four tiles of two 4K Apple TV streams took a 60 fps canvas to 25 fps at the venue.)

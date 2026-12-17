@@ -48,6 +48,18 @@ private:
     std::deque<std::pair<double, int64_t>> points_;
 };
 
+// Has a canvas stopped drawing? Its frame count, looked at every few seconds.
+class DrawWatch {
+public:
+    // `frames`: its running count; `up`: seconds since it started (it starts over with the
+    // canvas). How long it has drawn nothing, in seconds: 0 while it is drawing.
+    double add(double t, uint64_t frames, double up);
+
+private:
+    uint64_t frames_ = 0;
+    double up_ = -1, since_ = 0;
+};
+
 // The events between two snapshots (`prev` null: the first one). A snapshot is
 //   {t, cpu: {machine, engine},
 //    gpus:      [{index, name, tempC, tempMaxC, tempLimitC, tempTargetC, util, clockMHz, throttledPct, throttle: [why]}],

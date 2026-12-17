@@ -39,6 +39,8 @@ public:
     bool failed() const { return failed_; }
     // Tests: the next frame fails as if the GPU device was lost.
     void simulateFailure() { simulateFailure_ = true; }
+    // Tests: the render thread stops drawing for this long, as if a call into Windows never returned.
+    void simulateHang(double seconds) { simulateHangMs_ = static_cast<int>(seconds * 1000); }
     std::string failure() const;
     ~Engine();
 
@@ -140,6 +142,9 @@ private:
     void run();
     void fail(const std::string& why);
     std::atomic<bool> failed_{false}, simulateFailure_{false};
+    std::atomic<int> simulateHangMs_{0};
+    // What the render thread is doing (a fixed text): said when it stops drawing, see metrics().
+    std::atomic<const char*> stage_{"starting"};
     std::string failure_;  // statusMutex_
     void reconcile(const Layout& layout);
     void renderFrame(const Layout& layout, uint64_t frameId, Clock::time_point tick, double seconds);
