@@ -530,7 +530,7 @@ export function App() {
                         ? o.error || o.modeError
                           ? `monitor ${o.display ?? ""}: ${o.error || o.modeError}`
                           : `${(o.fps ?? 0).toFixed(1)} fps on ${o.display ?? "a monitor"}${o.heldFrames ? ` · ${o.heldFrames} frames held` : ""}`
-                        : `${o.fps.toFixed(1)} fps · ${o.connections >= 0 ? `${o.connections} receiver(s)` : o.sink}`}
+                        : `${o.fps.toFixed(1)} fps · ${o.connections >= 0 ? `${o.connections} connection${o.connections === 1 ? "" : "s"}` : o.sink}`}
                     </small>
                   </div>
                 </div>

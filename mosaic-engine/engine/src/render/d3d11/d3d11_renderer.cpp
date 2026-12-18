@@ -707,12 +707,23 @@ public:
         }
         frame_ = Frame{};
         frame_.token = token;
+        // The frame's timing queries are used again, not made anew for every frame. Making
+        // three a frame had the Window canvas (a Quadro P4000) stand still for 1 to 2 s at every
+        // 524,288th frame, to the frame: every 2 h 25 m at 60 fps, seen for a week at the venue.
+        {
+            std::lock_guard l(sparesMutex_);
+            if (!spareQueries_.empty()) {
+                Queries& q = spareQueries_.back();
+                frame_.disjoint = std::move(q.disjoint), frame_.tsBegin = std::move(q.tsBegin), frame_.tsEnd = std::move(q.tsEnd), frame_.done = std::move(q.done);
+                spareQueries_.pop_back();
+            }
+        }
         D3D11_QUERY_DESC qd{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-        device_->CreateQuery(&qd, &frame_.disjoint);
+        if (!frame_.disjoint) device_->CreateQuery(&qd, &frame_.disjoint);
         qd.Query = D3D11_QUERY_TIMESTAMP;
-        device_->CreateQuery(&qd, &frame_.tsBegin);
-        device_->CreateQuery(&qd, &frame_.tsEnd);
-        if (!fence_) {
+        if (!frame_.tsBegin) device_->CreateQuery(&qd, &frame_.tsBegin);
+        if (!frame_.tsEnd) device_->CreateQuery(&qd, &frame_.tsEnd);
+        if (!fence_ && !frame_.done) {
             qd.Query = D3D11_QUERY_EVENT;
             device_->CreateQuery(&qd, &frame_.done);
         }
@@ -930,6 +941,11 @@ private:
         int slot;
         std::shared_ptr<Readback> target;
     };
+    struct Queries {
+        ComPtr<ID3D11Query> disjoint, tsBegin, tsEnd, done;
+    };
+    std::mutex sparesMutex_;
+    std::vector<Queries> spareQueries_;  // guarded by sparesMutex_
     struct Frame {
         uint64_t token = 0, fenceValue = 0;
         ComPtr<ID3D11Query> disjoint, tsBegin, tsEnd, done;
@@ -977,6 +993,9 @@ private:
             dj.Frequency)
             st.gpuMs = double(t1 - t0) * 1000.0 / double(dj.Frequency);
         if (onFrameComplete) onFrameComplete(f.token, st);
+        // Its queries have been read: the next frames use them again (see beginFrame).
+        std::lock_guard l(sparesMutex_);
+        if (spareQueries_.size() < 8) spareQueries_.push_back({std::move(f.disjoint), std::move(f.tsBegin), std::move(f.tsEnd), std::move(f.done)});
     }
 
     void completionLoop() {
