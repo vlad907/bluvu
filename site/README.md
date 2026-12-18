@@ -83,4 +83,6 @@ Two pages, both built from Bluvu Control's README (the `blue-vue` project). Don'
 
 The touch-panel pictures (`media/control-home.jpg`, `-walls`, `-walls-split`, `-listen`, `-tvs`, 1920×1312) are Bluvu Control's simulator running its `config/example-site.json` at 1024×700, 2× scale, with the "Simulation" badge hidden. To retake them: in `blue-vue`, copy that file to `<scratch>/site.json`, and run `BLUEVUE_SIMULATE=1 BLUEVUE_DATA=<scratch> npx tsx src/index.ts` (port 3000 may be taken: set another in a copy of `config/system.json` and point `BLUEVUE_CONFIG` at it). The one change to the example data was the Open Venue scene's description, where a channel name was replaced by "sport". Don't use the TV guide screen: its sample listings put made-up programmes on real channel names.
 
+The Control docs also use four pictures of the admin (`media/control-admin-devices.jpg`, `-walls`, `-scenes`, `-types`, 1920×1230): the same simulator at `/admin`, 1280×820 at 1.5× scale. The admin asks for a password on the first visit; use a throwaway one in the scratch data folder. A few lines in the docs come from the admin's own on-screen text rather than the README (the Touch panel page, the scene step names, the Backup page).
+
 The home page's "Two products" section is `family` in `src/content.mjs`. No price is given for Bluvu Control anywhere on the site yet.

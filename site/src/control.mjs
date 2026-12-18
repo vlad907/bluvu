@@ -15,6 +15,9 @@ const steps = (items) => `<ol class="nsteps">${items.map((i) => `<li>${i}</li>`)
 // A screenshot of the touch panel. Files are in media/ (1920×1312 JPEG, captured from the demo venue).
 const shot = (file, alt, caption) => `<figure class="shot"><img src="media/${file}" alt="${alt}" width="1920" height="1312" loading="lazy"><figcaption>${caption}</figcaption></figure>`;
 
+// A screenshot of the admin (1920×1230 JPEG, from the simulator's example venue).
+const ashot = (file, alt, caption) => `<figure class="shot"><img src="media/${file}" alt="${alt}" width="1920" height="1230" loading="lazy"><figcaption>${caption}</figcaption></figure>`;
+
 // How the two parts of Bluvu connect. Boxes are [x, y, width, height, title, small line, extra class].
 const box = (x, y, w, h, title, sub, cls = "") => `<g class="sys-box ${cls}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14"/><text x="${x + w / 2}" y="${y + h / 2 - 3}" class="st">${title}</text><text x="${x + w / 2}" y="${y + h / 2 + 18}" class="ss">${sub}</text></g>`;
 const diagram = `<div class="sys glass" tabindex="0" aria-label="Diagram, scrolls sideways on small screens"><svg viewBox="0 0 860 400" role="img" aria-label="Tablets open Bluvu Control in a browser. Bluvu Control sends presets, streams, splits and sound to Bluvu Mosaic on the media server, which drives the video walls. Bluvu Control also sends power, inputs, channels and volume to TVs, cable boxes and the sound system.">
@@ -46,7 +49,7 @@ export default {
     eyebrow: "Bluvu Control",
     title: "Bluvu Control docs.",
     back: ["Back to the Bluvu Control overview", "control.html"],
-    sub: "The detail behind Bluvu Control: how it connects to Bluvu Mosaic, each screen of the touch panel, the equipment it controls, and setting it up.",
+    sub: "How Bluvu Control connects to Bluvu Mosaic, each screen of the touch panel, installing it, the admin page by page, and setting up each kind of equipment.",
   },
   cta: { title: "See both on your walls.", text: "Tell us what's in the room (screens, boxes, sound) and we'll show you the touch panel set up for it." },
 
@@ -135,7 +138,7 @@ ${table([
   ["TV guide", "See what's on and tap a programme to tune a cable box to it."],
   ["Remote", "One Apple TV or cable box at a time: its remote, beside a live picture of what it's showing."],
 ], "kv")}
-<p>On an iPad, <b>Add to Home Screen</b> makes it run full screen.</p>`,
+<p>On an iPad, <b>Add to Home Screen</b> makes it run full screen. Parts of the panel this venue doesn't use can be unticked on the admin's <b>Touch panel</b> page; anything hidden there still works in scenes.</p>`,
         },
         {
           id: "walls", title: "Video walls on the panel",
@@ -221,39 +224,335 @@ ${table([
 ])}
 <h3>Something not on the list</h3>
 <p>New device types are made in the admin's <b>Device types</b> editor, in forms, with no code: its commands over the network, IR or RS-232, how to read its replies, and which controls to show. <b>Try it</b> shows exactly what a command sends, and <b>Learn</b> captures IR codes from a remote.</p>
-${note("TVs need their network control switched on", "Each kind of TV has a setting or two to change first (for example, Fast TV start on a Roku TV). We set these during install.")}`,
+${note("TVs need their network control switched on", "Each kind of TV has a setting or two to change first (for example, Fast TV start on a Roku TV). The steps for each are under <a href=\"#setup-roku\">Setting up equipment</a>.")}`,
         },
       ],
     },
 
-    /* ======================= SETUP ======================= */
+    /* ======================= INSTALL AND FIRST SETUP ======================= */
     {
-      title: "Setup",
+      title: "Install",
       sections: [
         {
           id: "install", title: "Where it runs",
           lead: "One control server for the venue, and a small agent on each video wall PC.",
           body: `
 ${list([
-  "<b>The control server</b> is installed on the media server or a Windows mini PC with one double-click. It starts with Windows, restarts if it stops, and serves the touch panel on port 3000.",
+  "<b>The control server</b> is installed on the media server or a Windows mini PC. It starts with Windows, restarts if it stops, and serves the touch panel on port 3000.",
   "<b>A wall agent</b> runs on each video wall PC. It reaches the TVs, the iTach and the serial ports next to that wall, and keeps Mosaic's player running there.",
-  "Agents connect <b>out</b> to the server, so the wall PCs need no firewall rule. A newly installed agent waits in the admin until it's approved.",
-  "A server with <b>two network cards</b> (say, office and AV) can answer on both or only the ones you tick.",
+  "Agents connect <b>out</b> to the server, so the wall PCs need no inbound firewall rule.",
+  "Each device is <b>reached from</b> the control server or from one wall PC. That is how TVs on a wall's own network, an iTach next to a wall, and RS-232 on a wall PC work.",
 ])}
-<p>An optional Mac app is a window onto the same pages, and can find the server on the network for you.</p>`,
+<p>Everything about the venue (devices, rooms, video walls, scenes, channels and wall PCs) is kept as one site. Each save keeps the version before it.</p>`,
         },
         {
-          id: "admin", title: "The admin",
-          lead: "Everything is set up in a browser, behind a password, and nothing changes on the floor until you press Save & apply.",
+          id: "install-server", title: "Install the server",
+          lead: "Unzip the package on the Windows PC and double-click Install. Nothing else needs installing.",
           body: `
+${steps([
+  "Copy the server zip to the PC and unzip it (right-click, <b>Extract All</b>).",
+  "Double-click <b>Install</b> and say Yes when Windows asks for permission.",
+  "When it finishes it opens the admin in the browser and puts an icon on the desktop.",
+  "<b>Set the admin password straight away.</b> Whoever opens the admin first sets it.",
+])}
+<h3>What the installer does</h3>
 ${list([
-  "<b>+ Add TVs</b> finds the TVs on the network, or takes a range of addresses, and adds them all at once, numbered and placed on a wall.",
-  "<b>TV pairing</b> lists every TV that still needs its code typed in.",
-  "<b>Save &amp; apply</b> checks the whole site first and lists any problems instead of saving. Only the devices that changed restart.",
-  "<b>Backup</b> downloads or restores the whole site, and rolls back to any of the last 50 saves.",
-  "<b>Software update</b> checks for a newer version and installs it from the page. Devices, scenes and the password are kept.",
+  "Installs the server as a background task that starts with Windows and restarts if it stops.",
+  "Puts the program in <code>C:\\Program Files</code> and the data in <code>C:\\ProgramData</code>, readable by Administrators only.",
+  "Uses port 3000. If 3000 is taken it uses 3001, 3002 or 3003 and says so.",
+  "Opens that port in Windows Firewall and prints the touch panel and admin addresses.",
+  "Brings its own Node, so nothing else needs installing.",
+])}
+${pre("The same install from an elevated PowerShell, for options like -Port", `powershell -ExecutionPolicy Bypass -File .\\install-server.ps1`)}
+<h3>Two network cards</h3>
+<p>By default the server answers on every network. To answer on only some (say the AV network and not the office), open <b>Settings → Network cards</b> in the admin, choose <b>Only these</b> and tick the cards. It applies right away with no restart, and the admin warns you before you cut off the browser you're using. The PC itself can always open <code>http://localhost:3000</code>. On a first install on a PC with more than one card, the installer asks which to answer on.</p>
+<p>Devices are still reached on whichever network they're on, and wake-on-LAN goes out on every network card.</p>
+<h3>Updating</h3>
+<p><b>Settings → Software update</b> shows the version running and the newest one, with <b>Check for updates</b> and <b>Update now</b>. Update now downloads the newest package, checks it against its published checksum and runs its installer. The server restarts, which takes about a minute, and the page reloads on the new version. Devices, scenes and the admin password are kept.</p>
+<p>Running the installer from a newer zip does the same thing, and so does double-clicking <code>update.bat</code> on the server.</p>`,
+        },
+        {
+          id: "open-panel", title: "Open the touch panel",
+          lead: "The panel is a web page on the control server. No app is needed.",
+          body: `
+${table([
+  ["Page", "Address"],
+  ["Touch panel", "<code>http://&lt;control-pc&gt;:3000</code>"],
+  ["Admin", "<code>http://&lt;control-pc&gt;:3000/admin</code>, or <b>Admin</b> on the touch panel"],
+])}
+${list([
+  "Any tablet, phone or computer on the network opens it in a browser.",
+  "On an iPad, <b>Add to Home Screen</b> makes it run full screen.",
+  "The server pushes every change to the panels that are open.",
+])}
+<h3>Mac app</h3>
+<p>An optional Mac app is a window onto the same pages. Type the server's address or press <b>Find servers</b>, which scans the Mac's local network for the server on port 3000. It remembers the server and reconnects on launch. ⌘1 shows the touch panel, ⌘2 the admin, and ⌘K switches servers. The app is signed for local use only, so the first time, right-click it and choose <b>Open</b>.</p>`,
+        },
+        {
+          id: "first-setup", title: "First setup, in order",
+          lead: "A typical venue, from an empty admin to a working touch panel.",
+          body: `
+${steps([
+  "<b>Add Bluvu Mosaic.</b> On <b>Devices</b>, press <b>+ Add mosaic engine</b>, enter the media server's address, press <b>Read canvases</b> and tick the canvases. See <a href=\"#setup-mosaic\">Bluvu Mosaic</a>.",
+  "<b>Install the agent</b> on each video wall PC, then approve it on <b>Wall PCs</b>. It connects within 10 seconds.",
+  "<b>Add the TVs.</b> <b>+ Add TVs</b> finds them on the network or takes a range of addresses, and places them in a room and on a wall.",
+  "<b>Save &amp; apply</b>, then work down the <b>TV pairing</b> page for the TVs that need a code.",
+  "<b>Set up each wall</b> on <b>Video walls</b>: its panels in order, how many across, and its Mosaic wall.",
+  "<b>Add the cable boxes and the sound system</b> with <b>+ Add device</b>.",
+  "<b>Add the channel line-up</b> on <b>Channels</b>.",
+  "<b>Build the scenes</b> on <b>Scenes</b> and try each one with its Run button.",
+  "<b>Save &amp; apply</b>, and open the touch panel on a tablet.",
+])}
+${note("Nothing changes on the floor until Save & apply", "Edits are collected and applied together. The server checks the whole site first, including that every scene step's command and values fit its device, and lists any problems instead of saving. Devices that changed restart; nothing else does.")}`,
+        },
+      ],
+    },
+
+    /* ======================= THE ADMIN, PAGE BY PAGE ======================= */
+    {
+      title: "The admin",
+      sections: [
+        {
+          id: "admin", title: "The admin's pages",
+          lead: "Everything is set up in a browser, behind a password.",
+          body: `
+${ashot("control-admin-devices.jpg", "The admin's Devices page: a list of devices with their type, where each is reached from, its room and status, and buttons to add TVs, a mosaic engine or a device", "The Devices page. Each device shows where it is reached from and whether it is online.")}
+${table([
+  ["Page", "What it's for"],
+  ["Devices", "Add, edit, test, move and remove devices."],
+  ["TV pairing", "Every TV that pairs with a code or asks to be allowed, and which are still waiting."],
+  ["Remote pictures", "The NDI stream that shows each Apple TV or cable box on the Remote tab."],
+  ["Wall sources", "Which NDI streams staff can put on each canvas's walls."],
+  ["Touch panel", "Which parts of the touch panel this venue shows."],
+  ["Video walls", "Each wall's panels, shape, pause, input and Mosaic wall."],
+  ["Rooms", "Rooms group device cards on the touch panel's Rooms tab."],
+  ["Scenes", "Scenes, built step by step, each with a Run button."],
+  ["Channels", "The channel line-up, with Gracenote lookup by ZIP code."],
+  ["Wall PCs", "Approve a newly installed agent and see each wall PC's status."],
+  ["Device types", "Profiles for kinds of equipment that aren't built in."],
+  ["Backup", "Download or restore the whole site, and roll back to an earlier save."],
+  ["Settings", "Venue name, network cards, software update and the admin password."],
 ])}`,
         },
+        {
+          id: "admin-devices", title: "Devices",
+          lead: "Add a device by picking its type. Its settings form comes from that type's profile.",
+          body: `
+${list([
+  "Choose whether the device is <b>reached from</b> the control server or a wall PC.",
+  "<b>Test</b> sends any command and shows the device's live traffic.",
+  "<b>+ Add TVs</b> adds many at once. <b>Find on the network</b> lists every TV of the chosen type that answers, from the server or a wall PC. You can also type addresses or ranges like <code>192.168.1.145-164</code>. Tick the TVs, choose a name pattern and a wall, and add them in one go.",
+  "To remove or move many, tick them in the list (search or pick a type, then the top checkbox ticks everything shown) and use <b>Remove</b>, <b>Move to room</b> or <b>Add to wall</b>.",
+  "Removed devices are also taken out of walls and scenes.",
+])}`,
+        },
+        {
+          id: "admin-walls", title: "Video walls",
+          lead: "A wall is a group of TVs. Its card on the touch panel shows its screens, power, inputs and Mosaic presets.",
+          body: `
+${ashot("control-admin-walls.jpg", "The admin's Video walls page with one wall open: its name, pause between panels, panels across, input when turned on, its Mosaic wall and its four panels in order", "One wall open in the admin. The panels are listed in order.")}
+${table([
+  ["Setting", "What it does"],
+  ["Panels, in order", "The TVs on the wall. A TV belongs to one wall, so adding it to another moves it. <b>+ Add panels…</b> ticks several at once."],
+  ["Panels across", "The wall's width in panels, so the touch panel draws it in its real shape."],
+  ["Pause between panels", "Power goes out panel by panel with this pause, without waiting for each TV to confirm."],
+  ["Input when turned on", "Where a TV goes when it's turned on, until someone picks an input for it."],
+  ["Mosaic wall", "The wall in Bluvu Mosaic that these TVs show. Its presets then appear on this wall's card. It can be a wall on any canvas."],
+])}
+<p>Inputs go to the whole wall at once. There is no button that sends every TV in the venue to one input, on purpose: walls use different inputs.</p>`,
+        },
+        {
+          id: "admin-scenes", title: "Scenes",
+          lead: "A scene runs its steps in order.",
+          body: `
+${ashot("control-admin-scenes.jpg", "The admin's Scenes page with the Open Venue scene open: steps that send Power on to two walls, wait 8 seconds, then recall a wall preset on the mosaic engine", "The example Open Venue scene. Each step is a command, a wait, or a wait for a device.")}
+${table([
+  ["Step", "What it does"],
+  ["Send a command", "Sends one command to a device, or to every device on a wall."],
+  ["Wait", "Pauses for a number of seconds."],
+  ["Wait until a device reports…", "Waits for a device to report a state, with a timeout."],
+])}
+${list([
+  "<b>Run</b> tries the scene from the admin.",
+  "Scenes can use every Mosaic command the touch panel has, plus \"Save what a wall shows as a preset\" and \"Show screen numbers on a wall PC\".",
+  "Audio doesn't follow video by itself. To make a zone's speakers follow a wall, put \"Recall wall preset\" and \"Sound output source\" in the same scene.",
+  "Every step's command and values are checked against its device when you press Save &amp; apply.",
+])}`,
+        },
+        {
+          id: "admin-streams", title: "Wall sources and remote pictures",
+          lead: "Two pages decide which NDI streams the touch panel uses.",
+          body: `
+<h3>Wall sources</h3>
+<p>The media server lists every NDI stream on the network, its own outputs to the wall PCs included. On <b>Wall sources</b>, untick <b>Show every stream</b> for a canvas and tick only the streams that belong on its touch panel. <b>Use this list on every canvas</b> copies the choice.</p>
+${list([
+  "A stream already on a wall stays there, and still shows as chosen, until someone changes it.",
+  "With a list, a new encoder box has to be ticked before it appears.",
+])}
+<h3>Remote pictures</h3>
+<p>The touch panel's Remote tab shows a live picture beside each Apple TV's or cable box's remote. The picture is the NDI stream of the encoder box that device's HDMI output goes into. On <b>Remote pictures</b>, pick the stream for each device. A small live picture of the chosen stream shows it's the right one before you press Save &amp; apply.</p>
+<p>The stream is read at NDI's low-bandwidth preview quality, and only while someone is looking at it.</p>`,
+        },
+        {
+          id: "admin-backup", title: "Backup and earlier versions",
+          lead: "The whole site is one file, and every save keeps the one before it.",
+          body: `
+${list([
+  "<b>Download backup</b> saves the whole site plus your custom device types in one file. Keep a copy off the PC.",
+  "<b>Restore</b> replaces the current site with a backup file. The current version is kept, so you can undo.",
+  "<b>Earlier versions</b> rolls back to any of the last 50 saves.",
+])}`,
+        },
+      ],
+    },
+
+    /* ======================= EACH KIND OF EQUIPMENT ======================= */
+    {
+      title: "Setting up equipment",
+      sections: [
+        {
+          id: "setup-mosaic", title: "Bluvu Mosaic",
+          lead: "Add one device per canvas the media server runs.",
+          body: `
+${steps([
+  "On <b>Devices</b>, press <b>+ Add mosaic engine</b>.",
+  "Enter the media server's address and press <b>Read canvases</b>. Each canvas is listed with its walls and how many presets they have.",
+  "Tick the canvases to add.",
+  "If an API key is set in the Mosaic editor (Settings → Access), enter it on the device.",
+  "<b>Save &amp; apply</b>.",
+])}
+${list([
+  "Each canvas's walls, presets, scenes, NDI streams and sound outputs are read every few seconds. Anything made in the Mosaic editor appears on the touch panel on its own, with the active preset highlighted.",
+  "Each wall gets preset buttons, a \"show one stream\" picker, Blank, Restart videos, what's on screen, and which streams have no signal.",
+  "On engines that offer them, a wall also gets <b>Split</b> (one stream, two, four, five, or one per panel), and the canvas gets a <b>Background</b> card. An older engine that doesn't report these doesn't show them.",
+  "A canvas whose walls don't need sound can leave it out: tick <b>No sound on this canvas</b> on its device.",
+  "Each sound output gets volume (−60 to +12 dB), mute and what it plays.",
+  "A command for a canvas that has stopped is refused rather than landing on another wall.",
+])}`,
+        },
+        {
+          id: "setup-roku", title: "Roku TVs",
+          lead: "Any brand of Roku TV, over the network, with no pairing.",
+          body: `
+<p>On each TV:</p>
+${list([
+  "Turn on <b>Fast TV start</b>. Power-on over the network needs it.",
+  "Set <b>Control by mobile apps</b> to <b>Enabled</b>. On Limited the TV still reports its status but refuses On, Off and inputs, and the panel says so.",
+  "Turn off Auto power off, and set Power on to Last used input.",
+])}
+<p><b>+ Add TVs</b> with the Roku TV type finds them on the network with their names and MAC addresses. On, Off and HDMI 1 to 4 are separate keys. The TV reports power, model and the app on screen, and the panel shows the last input sent.</p>`,
+        },
+        {
+          id: "setup-fire", title: "Fire TVs",
+          lead: "Fire TV smart TVs, Sticks and Cubes, over the network. Nothing needs installing on the server.",
+          body: `
+${steps([
+  "On each TV: Settings → My Fire TV → About, and press the device name 7 times.",
+  "Then Developer options → <b>ADB debugging: On</b>.",
+  "Add the TVs and press <b>Save &amp; apply</b>.",
+  "Each TV asks <b>Allow debugging?</b> Tick <b>Always allow from this computer</b> and press Allow. That's once per TV.",
+])}
+${list([
+  "On and Off use the wake and sleep keys, and the TV reports whether it's awake and which app is on screen.",
+  "HDMI 1 to 4 use the standard Android HDMI keys, so check them on your model.",
+  "A Stick or Cube has no inputs and switches its TV over HDMI-CEC.",
+  "The <b>TV pairing</b> page lists which Fire TVs are still waiting for Allow.",
+])}`,
+        },
+        {
+          id: "setup-google", title: "TCL Google TVs",
+          lead: "Network control with the same protocol the Google TV phone app uses. Paired once per TV.",
+          body: `
+${steps([
+  "Give each TV a DHCP reservation, so its address doesn't change.",
+  "Add the TVs with <b>+ Add TVs</b> and press <b>Save &amp; apply</b>.",
+  "On <b>TV pairing</b>, press <b>Pair</b> on each TV and type the 6-character code it shows.",
+])}
+${table([
+  ["", "What to expect"],
+  ["Power state", "The TV reports on or off. The protocol only has a power key that toggles, so On and Off press it only when the TV reports the other state, then wait for the TV to confirm."],
+  ["Power-on", "Works only if the TV keeps its network up in standby. Leave the TV off for at least 15 minutes and try On. If it shows offline while off, fill in its MAC address so On tries wake-on-LAN first. If that fails too, the TV needs IR for power-on."],
+  ["HDMI inputs", "Use the standard Android HDMI 1 to 4 keys. Whether a TV acts on them is up to its firmware, so check each input on your model. <b>Open the input menu</b> is the fallback."],
+  ["Input shown", "The panel shows the last input sent, because the TV doesn't report its input."],
+])}
+<p>Pairing is done from wherever the TV is reached, the control server or a wall PC, and that machine keeps what the TV learned.</p>`,
+        },
+        {
+          id: "setup-appletv", title: "Apple TV",
+          lead: "Remote keys, real sleep and wake, opening apps, and what's playing, over the network.",
+          body: `
+${steps([
+  "On each Apple TV, set <b>Settings → AirPlay and HomeKit → Allow Access</b> to <b>Anyone on the Same Network</b>, and give it a fixed IP address.",
+  "Add them with <b>+ Add TVs</b> (device type Apple TV) and press <b>Save &amp; apply</b>.",
+  "On <b>TV pairing</b>, press <b>Pair</b>. The Apple TV shows a 4-digit code, then a second one. Type in both.",
+])}
+<p>The first code is what control needs. The second adds what's playing.</p>
+${note("After a tvOS update", "A tvOS update can make an Apple TV forget the pairing. It then shows as \"not paired\" until it is paired again.")}`,
+        },
+        {
+          id: "setup-cable", title: "Xfinity cable boxes",
+          lead: "IR through a Global Caché iTach, with one iTach port per box.",
+          body: `
+${list([
+  "Identical boxes respond to the same codes. If one emitter can reach two boxes, both will change channel.",
+  "Any box can be tuned from the TV guide, and its remote is on the touch panel's Remote tab.",
+  "The iTach can be reached from the control server or from the wall PC next to it.",
+])}`,
+        },
+        {
+          id: "setup-atlas", title: "AtlasIED Atmosphere",
+          lead: "Zones, sources and the DSP's own scenes.",
+          body: `
+${list([
+  "Enable third-party control in Atmosphere.",
+  "Zones, sources and scenes are numbered from 0, in Atmosphere's order.",
+  "Changes made from Atmosphere wall panels show up live on the touch panel.",
+])}`,
+        },
+        {
+          id: "setup-other", title: "Something not built in",
+          lead: "A device type describes how to talk to a kind of device. Make one per model, then add as many devices of it as you have.",
+          body: `
+${ashot("control-admin-types.jpg", "The admin's Device types page: the built-in types, each with View and Duplicate, and buttons to import a file or make a new device type", "The built-in device types. Duplicate one to adapt it.")}
+${list([
+  "New device types are made in forms on the <b>Device types</b> page, with no code.",
+  "<b>Try it</b> shows exactly what a command sends.",
+  "<b>Test</b> checks a reply rule against a sample.",
+  "<b>Learn</b> captures IR codes from a remote through an iTach, from the server or any wall PC.",
+  "Built-in types are read-only. <b>Duplicate</b> one to adapt it.",
+])}
+<p>Built in: Bluvu Mosaic, AtlasIED Atmosphere, Xfinity cable box, Roku TV, Fire TV, Apple TV, TCL Google TV, a generic IR TV, and any PJLink projector.</p>`,
+        },
+        {
+          id: "tv-power-behaviour", title: "How turning a TV on behaves",
+          lead: "The same from a wall card, a room card, a remote or a scene.",
+          body: `
+${list([
+  "<b>A TV comes back on the input it was left on.</b> The server remembers the input each TV was last switched to through Control, and that survives a restart.",
+  "A TV nobody has switched yet uses its own <b>Input when turned on</b> setting, else its wall's.",
+  "Control can't see an input changed with the TV's own remote, so the TV returns to the last one chosen through Control.",
+  "<b>Turning on keeps trying</b> for about 20 seconds, because a TV in standby drops its connection for a few seconds at a time.",
+  "Some Fire TV sets leave the network for most of each hour while off. A TV that still isn't answering is tried again every 10 seconds for up to an hour, and turned on when it answers. The panel says so instead of showing a bare failure. Turning the TV off cancels it.",
+])}`,
+        },
+        {
+          id: "setup-guide", title: "TV guide",
+          lead: "Listings come from Gracenote and need a key and the venue's line-up.",
+          body: `
+${list([
+  "The installer stores the key with <code>install-server.ps1 -GracenoteKey &lt;key&gt;</code>.",
+  "On <b>Channels</b>, <b>Import from Gracenote</b> looks up the line-up by ZIP code. Each channel's Gracenote station id adds its listings.",
+  "Without a key or line-up, the guide shows sample data.",
+  "Any device that can tune can be tuned from the guide.",
+])}`,
+        },
+      ],
+    },
+
+    /* ======================= API ======================= */
+    {
+      title: "API",
+      sections: [
         {
           id: "api", title: "API",
           lead: "The touch panel uses the same HTTP and JSON requests that are open to you.",
@@ -264,7 +563,21 @@ ${pre("Turn a whole wall on", `curl -X POST http://control-pc:3000/api/v2/groups
 ${pre("Tune a cable box", `curl -X POST http://control-pc:3000/api/v2/devices/box1/capabilities/tuner/tune \\
   -H "Content-Type: application/json" \\
   -d '{"value": 206}'`)}
-<p>Bad requests come back with a plain error message, and a command for a device whose wall PC is offline says so.</p>`,
+${table([
+  ["Method", "Path", "What it does"],
+  ["GET", "<code>/api/ui</code>", "Everything the panel needs: devices, controls, rooms, walls, scenes, channels"],
+  ["GET", "<code>/api/state</code>, <code>/api/guide</code>", "Live state, and the guide listings"],
+  ["GET", "<code>/api/v2/site</code>, <code>/api/v2/profiles</code>, <code>/api/v2/devices</code>, <code>/api/v2/agents</code>", "The site, device types, devices and wall PCs"],
+  ["GET", "<code>/api/v2/devices/:id/log</code>", "One device's traffic"],
+  ["POST", "<code>/api/v2/devices/:id/commands/:command</code>", "Send a command, with <code>{ \"params\": { … } }</code>"],
+  ["POST", "<code>/api/v2/devices/:id/capabilities/:cap/:action</code>", "For example <code>tuner/tune</code> or <code>power/on</code>, with <code>{ \"value\": 206 }</code>"],
+  ["POST", "<code>/api/v2/groups/:id/commands/:command</code>", "Send a command to every device on a wall"],
+  ["POST", "<code>/api/v2/groups/:id/capabilities/:cap/:action</code>", "For example <code>power/on</code> for a whole wall of mixed TVs"],
+  ["POST", "<code>/api/v2/scenes/:id</code>", "Run a scene"],
+  ["POST", "<code>/api/v2/agents/:id/apps/:name/restart</code>", "Restart a program on a wall PC"],
+  ["WebSocket", "<code>/ws</code>", "Pushes the state on every change"],
+])}
+<p>Bad requests return 400 or 404 with an error message. A command to a device whose wall PC is offline returns 503.</p>`,
         },
       ],
     },
