@@ -17,11 +17,16 @@
       '<span class="ph-file">' + slot.dataset.src + "</span></div>";
   }
 
+  // While a photo loads the slot shimmers; the photo then fades in over it.
+  function skeleton(slot) { slot.classList.add("is-loading"); }
   function show(slot, el) {
     slot.classList.remove("is-empty");
     slot.innerHTML = "";
+    el.classList.add("slot-in");
     slot.appendChild(el);
+    requestAnimationFrame(function () { requestAnimationFrame(function () { el.classList.add("is-in"); slot.classList.remove("is-loading"); }); });
   }
+  function failed(slot) { slot.classList.remove("is-loading"); placeholder(slot); }
 
   function load(slot) {
     var src = slot.dataset.src;
@@ -43,19 +48,20 @@
         var play = v.play();
         if (play && play.catch) play.catch(function () {});
       }, { once: true });
-      v.addEventListener("error", function () { /* stays a placeholder */ }, { once: true });
+      v.addEventListener("error", function () { failed(slot); }, { once: true });
       v.src = src;
     } else {
       var img = new Image();
       img.alt = alt;
       img.decoding = "async";
       img.onload = function () { show(slot, img); };
+      img.onerror = function () { failed(slot); };
       img.src = src;
     }
   }
 
   var slots = Array.prototype.slice.call(document.querySelectorAll(".slot[data-src]"));
-  slots.forEach(placeholder);
+  slots.forEach(skeleton);
 
   if ("IntersectionObserver" in window) {
     var io = new IntersectionObserver(function (entries) {
@@ -80,6 +86,19 @@
     });
     slots.filter(function (s) { return s.dataset.kind === "video"; }).forEach(function (s) { vio.observe(s); });
   }
+
+  // Products: Front / Ports buttons swap the picture in the card's photo slot.
+  document.querySelectorAll(".views").forEach(function (group) {
+    var slot = group.parentNode.querySelector(".slot");
+    group.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-view]");
+      if (!b) return;
+      group.querySelectorAll("button").forEach(function (o) { o.setAttribute("aria-pressed", o === b ? "true" : "false"); });
+      slot.dataset.src = b.dataset.view;
+      slot.dataset.label = slot.dataset.label.replace(/, rear ports$/, "") + (b.textContent === "Ports" ? ", rear ports" : "");
+      load(slot);
+    });
+  });
 
   // Nav: border on scroll, mobile menu.
   var nav = document.querySelector(".nav");

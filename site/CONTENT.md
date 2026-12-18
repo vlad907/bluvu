@@ -1,5 +1,23 @@
 # Bluvu site: content to supply
 
+## Home page (redesign): placeholders to replace
+
+The home page works today with generated art. These are the slots where real material makes it
+stronger. File names are suggestions unless marked fixed; set the path in `src/content.mjs` and
+run `node src/build.mjs`.
+
+| Slot | File | Size / format | Today |
+|---|---|---|---|
+| Hero wall picture | `media/hero-canvas.mp4` → `site.heroVideo` | 16:9 MP4, H.264, 1920×1080, no audio, 10–20 s seamless loop, under 6 MB | Generated blue picture |
+| Hero still (fixed name) | `media/hero-wall.jpg` | 1920×1080 JPEG, under 150 KB. Shown before the 3D wall loads and when WebGL is unavailable | Screenshot of the 3D wall |
+| "See it work" video | `media/hero-loop.mp4` + `media/hero-poster.jpg` → `hero.video` | 1920×1080 MP4, 30–90 s, under 10 MB; poster 1920×1080 JPEG | The existing editor capture |
+| Testimonial photo | `media/quote-1.jpg` … → `testimonials[].photo` | 1600×1000 JPEG (16:10), the venue's wall running | None (founding-venue card shows) |
+| Use-case tiles | not wired yet | 4 photos, 1600×2000 JPEG (4:5 portrait): bar, worship, lobby, event | Drawn mock walls |
+| Social card (fixed name) | `media/og-image.jpg` | 1200×630 JPEG, under 200 KB | Generated from the hero |
+| Icons (fixed names) | `media/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` | SVG; 32×32 PNG; 180×180 PNG | Generated from the new logo mark |
+
+Everything below is for `products.html` and the earlier page.
+
 Drop each file into `site/media/` **with the exact file name below** and reload the page. It
 replaces the dashed placeholder by itself; nothing else needs editing. Placeholders show the
 slot ID and file name, so you can see on the page where each one goes.
@@ -122,3 +140,13 @@ The copy only says what the README says is working. Check these are true for the
 - "Each screen remembers its monitor": matching rules checked, **not yet tried on real monitors**.
 - Nothing on the site quotes a screen count or fps limit. If you want "up to 24 screens", it was measured
   on a Mac without NDI; measure it on Windows first.
+
+## Bluvu Control pages
+
+| Page | Copy file | Build |
+|---|---|---|
+| `control.html` (marketing page) | `src/control-page.mjs` | `node src/build-control.mjs` |
+| `mosaic.html` (marketing page) | `src/mosaic-page.mjs` | `node src/build-control.mjs` |
+| `control-docs.html` (equipment, setup, API) | `src/control.mjs` | `node src/build-docs.mjs` |
+
+Every statement comes from Bluvu Control's README. No price is given for Bluvu Control anywhere on the site. Pictures: `media/control-home.jpg`, `control-walls.jpg`, `control-walls-split.jpg`, `control-tvs.jpg`, `control-listen.jpg` (the simulator's example venue; see `README.md` for how to retake them).
