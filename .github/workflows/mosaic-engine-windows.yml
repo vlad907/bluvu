@@ -49,6 +49,11 @@ jobs:
           }
           if ($bad) { exit 1 }
 
+      # The receiving PCs' dashboard lists each screen with its refresh rate and EDID through
+      # Windows calls that can't run anywhere else.
+      - name: Dashboard screen list
+        run: python tools/check_screens.py
+
       - name: Configure (MSVC, no NDI SDK)
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
 

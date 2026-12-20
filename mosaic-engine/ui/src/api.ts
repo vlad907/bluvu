@@ -291,6 +291,21 @@ export interface Screen {
   x: number;
   y: number;
   primary?: boolean;
+  hz?: number; // the refresh rate it runs at now
+  rates?: number[]; // the rates Windows offers at this resolution
+  model?: string; // e.g. TOL9653
+  // What the screen says about itself (its EDID, as Windows on that PC stored it).
+  edid?: {
+    maker: string;
+    product: string;
+    name?: string;
+    year: number;
+    preferred?: { width: number; height: number; hz: number; clockMHz: number };
+    maxClockMHz?: number | null;
+    hdmi2: boolean;
+    uhd60: "yes" | "4:2:0 only" | "no";
+    overridden?: boolean;
+  };
 }
 
 // An endpoint with the status from its last check-in.

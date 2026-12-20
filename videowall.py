@@ -1448,7 +1448,8 @@ def endpoint_checkin():
     screens = enumerate_displays()
     note_screens(screens)
     body = {"host": socket.gethostname(), "version": "videowall/1", "dashboardPort": int(cfg("dashboard_port")),
-            "screens": screens, "player": cfg("player") or "studio_monitor", "diagnostics": diagnostics_summary(),
+            "screens": [dict(d, edid={k: v for k, v in d["edid"].items() if k not in ("hex", "timings")}) if d.get("edid") else d for d in screens],  # the whole EDID is at /api/displays
+            "player": cfg("player") or "studio_monitor", "diagnostics": diagnostics_summary(),
             "receiverVersion": cfg("receiver_version") or "", "receiverUpdate": endpoint_state.get("receiver_update") or "",
             "appVersion": app_version(), "update": cfg("update_result") or {}}
     if net_state["rates"]:
@@ -1926,6 +1927,125 @@ def diagnostics_payload():
                 screenChanges=list(diag["screen_changes"]), receiverLog=receiver_log_tail())
 
 
+def parse_edid(data):
+    """What a screen says about itself (its EDID, as Windows stored it): who made it, its name,
+    the picture it prefers, and whether it takes 3840x2160 at 60 Hz. None if it isn't an EDID."""
+    data = bytes(data or b"")
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return None
+    m = (data[8] << 8) | data[9]
+    out = {"maker": "".join(chr(64 + ((m >> shift) & 31)) for shift in (10, 5, 0)),
+           "product": "%04X" % (data[10] | data[11] << 8), "year": 1990 + data[17],
+           "version": "%d.%d" % (data[18], data[19]), "bytes": len(data)}
+
+    def timing(d):
+        clock = (d[0] | d[1] << 8) * 10000
+        ha, hb = d[2] | (d[4] & 0xF0) << 4, d[3] | (d[4] & 0x0F) << 8
+        va, vb = d[5] | (d[7] & 0xF0) << 4, d[6] | (d[7] & 0x0F) << 8
+        total = (ha + hb) * (va + vb)
+        return {"width": ha, "height": va, "hz": round(clock / total, 2) if total else 0, "clockMHz": round(clock / 1e6, 2)}
+
+    timings = []
+    for o in (54, 72, 90, 108):
+        d = data[o:o + 18]
+        if d[0] or d[1]:
+            timings.append(timing(d))
+        elif d[3] == 0xFC:
+            out["name"] = d[5:18].split(b"\n")[0].decode("ascii", "replace").strip()
+        elif d[3] == 0xFD:
+            out["rangeHz"] = [d[5], d[6]]
+    vic = lambda v: v & 0x7F if 129 <= v <= 192 else v
+    vics, vics420, tmds, hdmi2 = set(), set(), 0, False
+    for b in range(1, 1 + data[126]):
+        blk = data[128 * b:128 * b + 128]
+        if len(blk) < 128 or blk[0] != 2:  # only the CTA-861 block says what a TV takes over HDMI
+            continue
+        end = blk[2] if 4 <= blk[2] <= 127 else 4
+        i = 4
+        while i < end:
+            tag, n = blk[i] >> 5, blk[i] & 31
+            body = blk[i + 1:i + 1 + n]
+            if tag == 2:
+                vics.update(vic(v) for v in body)
+            elif tag == 3 and n >= 3:
+                oui = body[0] | body[1] << 8 | body[2] << 16
+                if oui == 0x000C03 and n >= 7:
+                    tmds = max(tmds, body[6] * 5)
+                elif oui == 0xC45DD8:  # HDMI Forum: the screen knows HDMI 2.0 or later
+                    hdmi2 = True
+                    if n >= 5:
+                        tmds = max(tmds, body[4] * 5)
+            elif tag == 7 and n >= 1 and body[0] == 0x0E:  # modes it takes only with halved colour (4:2:0)
+                vics420.update(vic(v) for v in body[1:])
+            i += n + 1
+        if blk[2] >= 4:
+            for o in range(blk[2], 128 - 18, 18):
+                if blk[o] or blk[o + 1]:
+                    timings.append(timing(blk[o:o + 18]))
+    if timings:
+        out["preferred"] = timings[0]
+    out["timings"] = timings
+    out["maxClockMHz"] = tmds or None
+    out["hdmi2"] = hdmi2
+    full = bool(vics & {97, 107}) or any(t["width"] == 3840 and t["height"] == 2160 and t["hz"] >= 59 for t in timings)
+    out["uhd60"] = "yes" if full else "4:2:0 only" if vics420 & {97, 107} else "no"
+    return out
+
+
+screen_cache = {"edid": {}, "rates": {}}
+
+
+def screen_details(user32, DEVMODEW, device, interface, width, height):
+    """A screen's refresh rate now, the rates Windows offers at this resolution, and what the screen
+    says about itself. Extra to the screen list: whatever can't be read is left out."""
+    import ctypes
+    out = {}
+    try:
+        from ctypes import wintypes
+        user32.EnumDisplaySettingsW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(DEVMODEW)]
+        mode = DEVMODEW()
+        mode.dmSize = ctypes.sizeof(DEVMODEW)
+        if user32.EnumDisplaySettingsW(device, 0xFFFFFFFF, ctypes.byref(mode)) and mode.dmDisplayFrequency:
+            out["hz"] = int(mode.dmDisplayFrequency)
+        key = (device, width, height)
+        cached = screen_cache["rates"].get(key)
+        if not cached or time.time() - cached[0] > 60:
+            rates, i = set(), 0
+            while i < 5000 and user32.EnumDisplaySettingsW(device, i, ctypes.byref(mode)):
+                if mode.dmPelsWidth == width and mode.dmPelsHeight == height and mode.dmDisplayFrequency:
+                    rates.add(int(mode.dmDisplayFrequency))
+                i += 1
+            cached = screen_cache["rates"][key] = (time.time(), sorted(rates))
+        if cached[1]:
+            out["rates"] = cached[1]
+    except Exception:
+        pass
+    try:
+        # "\\?\DISPLAY#TOL9653#5&2a8f0a3&0&UID4352#{...}": the model and this very connection
+        parts = (interface or "").split("#")
+        if len(parts) >= 3:
+            if interface not in screen_cache["edid"]:
+                import winreg
+                path = r"SYSTEM\CurrentControlSet\Enum\DISPLAY\%s\%s\Device Parameters" % (parts[1], parts[2])
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as k:
+                    raw = bytes(winreg.QueryValueEx(k, "EDID")[0])
+                    edid = parse_edid(raw)
+                    if edid:
+                        edid["hex"] = raw.hex()
+                        try:  # a replacement EDID installed on this PC wins over the screen's own
+                            winreg.CloseKey(winreg.OpenKey(k, "EDID_OVERRIDE"))
+                            edid["overridden"] = True
+                        except OSError:
+                            edid["overridden"] = False
+                screen_cache["edid"] = {interface: edid, **{i: e for i, e in screen_cache["edid"].items() if i != interface}}
+            if screen_cache["edid"][interface]:
+                out["edid"] = screen_cache["edid"][interface]
+            out["model"] = parts[1]
+    except Exception:
+        pass
+    return out
+
+
 def enumerate_displays():
     if not IS_WINDOWS:
         return []
@@ -1987,7 +2107,7 @@ def enumerate_displays():
                                            wintypes.LPARAM]
     user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFOEXW)]
 
-    friendly = {}
+    friendly, interfaces = {}, {}
     i = 0
     while True:
         adapter = DISPLAY_DEVICEW()
@@ -2001,6 +2121,10 @@ def enumerate_displays():
             if user32.EnumDisplayDevicesW(adapter.DeviceName, 0, ctypes.byref(monitor), 0):
                 name = monitor.DeviceString
             friendly[adapter.DeviceName] = (name or adapter.DeviceString, adapter.DeviceString)
+            link = DISPLAY_DEVICEW()
+            link.cb = ctypes.sizeof(link)
+            if user32.EnumDisplayDevicesW(adapter.DeviceName, 0, ctypes.byref(link), 0x1):  # EDD_GET_DEVICE_INTERFACE_NAME
+                interfaces[adapter.DeviceName] = link.DeviceID
         i += 1
 
     displays = []
@@ -2021,6 +2145,7 @@ def enumerate_displays():
                 "width": w, "height": h,
                 "primary": bool(info.dwFlags & 0x1),
             })
+            displays[-1].update(screen_details(user32, DEVMODEW, info.szDevice, interfaces.get(info.szDevice), w, h))
         return True
 
     user32.EnumDisplayMonitors(None, None, MonitorEnumProc(callback), 0)

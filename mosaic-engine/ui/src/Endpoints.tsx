@@ -336,6 +336,30 @@ export function EndpointPanel({
                   ))}
               </>
             )}
+            {endpoint.screens.some((sc) => sc.hz) && (
+              <>
+                <div className="sync-line" title="Each screen's refresh rate now, the highest Windows offers at this resolution, and what the screen says about itself (its EDID). Screens of one PC at different rates make the slower-paced ones wait: set them all to the same rate in Windows (Display settings, Advanced display).">
+                  <span>Screens</span>
+                  <b className={new Set(endpoint.screens.map((sc) => sc.hz).filter(Boolean)).size > 1 ? "warn" : ""}>
+                    {new Set(endpoint.screens.map((sc) => sc.hz).filter(Boolean)).size > 1
+                      ? `different refresh rates: ${[...new Set(endpoint.screens.map((sc) => sc.hz).filter(Boolean))].sort((a, b) => a! - b!).join(" and ")} Hz`
+                      : `all at ${endpoint.screens.find((sc) => sc.hz)?.hz} Hz`}
+                  </b>
+                </div>
+                {endpoint.screens.map((sc) => (
+                  <small key={sc.device} className="muted">
+                    {sc.short} · {sc.edid?.name || sc.model || sc.monitor || "unknown screen"}
+                    {sc.edid ? ` (${sc.edid.maker} ${sc.edid.product}, ${sc.edid.year})` : ""} · {sc.width}×{sc.height} at {sc.hz ?? "?"} Hz
+                    {sc.rates?.length ? ` · Windows offers up to ${Math.max(...sc.rates)} Hz` : ""}
+                    {sc.edid
+                      ? ` · screen prefers ${sc.edid.preferred ? `${sc.edid.preferred.width}×${sc.edid.preferred.height} at ${sc.edid.preferred.hz} Hz` : "nothing stated"} · 4K at 60 Hz: ${sc.edid.uhd60}${
+                          sc.edid.maxClockMHz ? ` · up to ${sc.edid.maxClockMHz} MHz` : ""
+                        }${sc.edid.hdmi2 ? " · HDMI 2.0" : ""}${sc.edid.overridden ? " · EDID replaced on this PC" : ""}`
+                      : " · EDID not readable"}
+                  </small>
+                ))}
+              </>
+            )}
             <label className="toggle">
               <input
                 type="checkbox"
