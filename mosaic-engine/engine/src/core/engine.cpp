@@ -932,6 +932,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     s.div = 1;
                     s.hasFrame = s.borrowed = false;
                     s.rx->takeAgain();
+                    s.lastSequence = 0;
                 } else if (follower && !s.borrowed) {
                     for (int i = 0; i < s.texCount; ++i) renderer_.destroyTexture(s.tex[i]), s.tex[i] = 0;
                     for (TexId& t : s.packed)
@@ -950,7 +951,14 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     s.rx->release(f);
                     s.gotFrame = true;
                     s.lastFrameAt = now;
+                    s.lastSequence = 0;  // not drawn: what it misses meanwhile isn't a skipped frame
                 } else if (f.data) {
+                    if (idle_) s.lastSequence = 0;  // at the idle rate nearly every frame is passed over
+                    else {
+                        if (s.lastSequence && f.sequence > s.lastSequence + 1) s.skipped += f.sequence - s.lastSequence - 1;
+                        s.lastSequence = f.sequence;
+                        ++s.drawn;
+                    }
                     bool uyvy = f.uyvy && f.width % 2 == 0;
                     auto share = shownAt.find(id);
                     const int div = uyvy && share != shownAt.end() && share->second <= 0.5001f && f.width % 4 == 0 && f.height % 2 == 0 ? 2 : 1;
@@ -988,6 +996,8 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     inputBytes_ += static_cast<uint64_t>(uyvy ? tw * 2 : tw * 4) * static_cast<uint64_t>(th);
                     s.gotFrame = true;
                     s.lastFrameAt = now;
+                } else if (!idle_ && !follower && s.hasFrame && s.lastSequence && !s.signalLost && needed.count(id)) {
+                    ++s.repeated;  // on screen, and this canvas frame shows the frame the last one did
                 }
                 s.signalLost = s.gotFrame ? now - s.lastFrameAt > kSignalLostAfter : now - s.createdAt > kNoFirstFrameAfter;
                 st["signal"] = s.signalLost ? "lost" : "ok";
@@ -997,6 +1007,9 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                 st["framesReceived"] = s.rx->framesReceived();
                 if (double sent = s.rx->sentFps(); sent > 0) st["sentFps"] = sent;
                 st["framesDropped"] = s.rx->framesDropped();
+                st["framesDrawn"] = s.drawn;
+                st["framesRepeated"] = s.repeated;
+                st["framesSkipped"] = s.skipped;
                 st["width"] = s.seenW;
                 st["height"] = s.seenH;
                 if (follower) st["sharedWith"] = follows[id];

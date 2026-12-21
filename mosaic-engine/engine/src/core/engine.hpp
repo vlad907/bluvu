@@ -89,6 +89,11 @@ private:
         std::string error;             // image: why it couldn't be loaded
         Clock::time_point createdAt = Clock::now(), lastFrameAt;  // NDI: for spotting a lost signal
         bool signalLost = false;
+        // NDI, while it is on screen and the canvas runs at full rate: frames drawn, canvas frames
+        // that had no new frame and showed the last one again, and frames that arrived but were
+        // never drawn because a newer one was there already. A source at the canvas's own rate
+        // should have next to none of the last two; one of each is a stutter in a slow pan.
+        uint64_t drawn = 0, repeated = 0, skipped = 0, lastSequence = 0;
         // Its textures are another layer's: one showing the same stream on this canvas, which copies each
         // frame to the GPU once for all of them. Never destroyed or written through this layer.
         bool borrowed = false;

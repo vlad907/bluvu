@@ -1095,6 +1095,18 @@ with tempfile.TemporaryDirectory() as tmp:
         pause(0.5, 12)
         st = status()
         check("copiedAt" not in st[small] and close(pixel(frame("out-1"), 480, 270), tile["tl"], 6), f"made larger than half its size, it is copied whole again ({st[small].get('copiedAt')})")
+        # How evenly a stream's frames are drawn: every canvas frame either draws a new frame of it
+        # or shows the last one again, and the frames it never drew are counted as passed over.
+        def paced():
+            m = call("GET", "/api/metrics")
+            src = next(x for x in m["sources"] if x["id"] == whole)
+            return m["engine"]["frameId"], src["framesDrawn"], src["framesRepeated"], src["framesSkipped"], src["framesReceived"]
+        p0 = paced()
+        pause(2.0, 30)
+        p1 = paced()
+        frames, drawn, again, skipped, arrived = (b - a for a, b in zip(p0, p1))
+        check(drawn > 0 and abs(drawn + again - frames) <= 3, f"each canvas frame drew a new frame of a stream or showed the last again ({frames} canvas frames: {drawn} new, {again} again)")
+        check(abs(drawn + skipped - arrived) <= 3, f"and the frames it never drew are counted as passed over ({arrived} arrived: {drawn} drawn, {skipped} passed over)")
         call("DELETE", f"/api/sources/{small}")
         call("DELETE", f"/api/sources/{whole}")
 

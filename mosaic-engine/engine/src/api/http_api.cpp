@@ -758,6 +758,11 @@ struct HttpApi::Impl {
                         in["frames"] = s.value("framesReceived", int64_t{0});
                         if (s.value("sentFps", 0.0) > 0) in["sent"] = std::round(s.value("sentFps", 0.0) * 100) / 100;
                     }
+                    // How evenly each canvas that draws it gets its frames: drawn, shown again for
+                    // want of a new one, and passed over (counts since that canvas started).
+                    if (s.value("framesDrawn", int64_t{0}) > 0)
+                        in["pace"].push_back({{"canvas", id}, {"drawn", s.value("framesDrawn", int64_t{0})}, {"again", s.value("framesRepeated", int64_t{0})},
+                                              {"skipped", s.value("framesSkipped", int64_t{0})}});
                 }
             }
             if (double sync = syncOf(*l); sync >= 0) c["syncMs"] = sync;
