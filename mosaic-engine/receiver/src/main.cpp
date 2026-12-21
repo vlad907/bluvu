@@ -130,6 +130,30 @@ int selfTest(double seconds) {
                   d2b[3].value("heldRefreshes", -1) == 1 && s2b.value("compensationChanges", 99) == s2.value("compensationChanges", 0),
               "and the hold-back carries over");
         check(d2b[0].value("framesShown", 0) > 20 && s2b.value("screenSpreadNowMs", 99.0) < 8, "so the displays are in step straight away");
+
+        // Switched off for a PC (the editor's "Line up this PC's screens"): nothing is held back
+        // within seconds and without making the windows again, and switched on it comes back.
+        cfg2["compensate"] = false;
+        from_json(cfg2, c2);
+        rx2.setConfig(c2);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        json s2c = rx2.status();
+        auto& d2c = s2c["displays"];
+        std::cout << "hold-back switched off: held " << d2c[0].value("heldRefreshes", -1) << " " << d2c[1].value("heldRefreshes", -1) << " "
+                  << d2c[2].value("heldRefreshes", -1) << " " << d2c[3].value("heldRefreshes", -1) << ", windows made " << s2c.value("windowRebuilds", -1) << " time(s)\n";
+        check(!s2c.value("compensate", true) && d2c[0].value("heldRefreshes", -1) == 0 && d2c[1].value("heldRefreshes", -1) == 0 &&
+                  d2c[2].value("heldRefreshes", -1) == 0 && d2c[3].value("heldRefreshes", -1) == 0 && s2c.value("windowRebuilds", 0) == 1,
+              "switched off, no display is held back, and the windows stay as they are");
+        cfg2["compensate"] = true;
+        from_json(cfg2, c2);
+        rx2.setConfig(c2);
+        std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 7.0)));
+        json s2d = rx2.status();
+        auto& d2d = s2d["displays"];
+        std::cout << "hold-back switched on again: held " << d2d[0].value("heldRefreshes", -1) << " " << d2d[1].value("heldRefreshes", -1) << " "
+                  << d2d[2].value("heldRefreshes", -1) << " " << d2d[3].value("heldRefreshes", -1) << "\n";
+        check(s2d.value("compensate", false) && d2d[0].value("heldRefreshes", -1) == 0 && d2d[2].value("heldRefreshes", -1) == 1 && d2d[3].value("heldRefreshes", -1) == 1,
+              "switched on again, the sooner displays are held back as before");
     }
     // A slow GPU, like the venue's receiving PC: each window's present takes 4.5 ms, so presenting
     // all four every refresh (18 ms) can't keep up. Only displays whose picture changes are

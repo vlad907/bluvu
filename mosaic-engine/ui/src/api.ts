@@ -274,6 +274,7 @@ export interface Endpoint {
   name: string;
   host: string; // the PC's name
   player?: "studio_monitor" | "mosaic"; // what shows the streams on that PC
+  compensate?: boolean; // Mosaic Receiver: line this PC's screens up by holding the sooner ones back (absent = on)
   plainScaling?: boolean; // Mosaic Receiver: enlarge with plain bilinear filtering (absent = sharpened, bicubic)
   flashTest?: boolean; // Mosaic Receiver: flash all displays white together (film it to see the offset)
   ndiReceive?: NdiReceiveMode; // Mosaic Receiver: how it takes its streams off the network (absent or "" = as the PC is set)

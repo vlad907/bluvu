@@ -218,6 +218,22 @@ export function EndpointPanel({
           </label>
         )}
         {endpoint.player === "mosaic" && (
+          <label
+            className="toggle"
+            title="The receiver measures how much later Windows shows each of this PC's screens and holds the sooner ones back by whole refreshes, so all show a frame together. Switch it off if some of this PC's screens look a frame behind the others (a tear along the seam when something moves across it): then every screen is given each frame at once. Takes effect within seconds, without a restart."
+          >
+            <input
+              type="checkbox"
+              checked={endpoint.compensate !== false}
+              onChange={(e) => api.putEndpoint(endpoint.id, { compensate: e.target.checked }).then(onChanged).catch(onError)}
+            />
+            Line up this PC's screens (hold back the sooner ones)
+            {endpoint.displays.some((d) => (d.heldRefreshes ?? 0) > 0) && endpoint.compensate !== false
+              ? ` · holding ${endpoint.displays.filter((d) => (d.heldRefreshes ?? 0) > 0).length} screen(s) back`
+              : ""}
+          </label>
+        )}
+        {endpoint.player === "mosaic" && (
           <label title="How this PC takes its streams from the media server. Reliable UDP is NDI's default and resends what gets lost. Changing it restarts this PC's receiver once: its screens go black for a few seconds. Only the receiver is set; the PC's own NDI settings (NDI Access Manager) are left as they are.">
             <span>NDI receive mode</span>
             <select
