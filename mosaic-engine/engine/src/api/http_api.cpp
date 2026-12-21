@@ -334,17 +334,22 @@ struct HttpApi::Impl {
     // Settings of this PC's engine, the same for every canvas (data/engine.json).
     std::mutex engineSettingsMutex;
     bool ndiGpuDecode = false;  // NDI|HX inputs decoded on the GPU's video decoder instead of the CPU
+    bool ndiEvenFrames = true;  // canvases show a stream's frames one after another, not the newest each time
 
     std::filesystem::path engineSettingsFile() const { return canvases.mediaDir().parent_path() / "engine.json"; }
 
     void loadEngineSettings() {
         try {
             std::ifstream in(engineSettingsFile());
-            if (in) ndiGpuDecode = json::parse(in).value("ndiGpuDecode", false);
+            if (in) {
+                const json saved = json::parse(in);
+                ndiGpuDecode = saved.value("ndiGpuDecode", false);
+                ndiEvenFrames = saved.value("ndiEvenFrames", true);
+            }
         } catch (const std::exception& e) {
             std::cerr << "[http] cannot read " << engineSettingsFile() << ": " << e.what() << "\n";
         }
-        if (NdiSystem* ndi = canvases.ndi()) ndi->setGpuDecode(ndiGpuDecode);
+        if (NdiSystem* ndi = canvases.ndi()) ndi->setGpuDecode(ndiGpuDecode), ndi->setEvenFrames(ndiEvenFrames);
     }
 
     void saveEngineSettings() {
@@ -353,7 +358,7 @@ struct HttpApi::Impl {
         tmp += ".tmp";
         {
             std::ofstream out(tmp, std::ios::trunc);
-            out << json{{"ndiGpuDecode", ndiGpuDecode}}.dump(2) << "\n";
+            out << json{{"ndiGpuDecode", ndiGpuDecode}, {"ndiEvenFrames", ndiEvenFrames}}.dump(2) << "\n";
         }
         std::error_code ec;
         std::filesystem::rename(tmp, path, ec);
@@ -1983,18 +1988,21 @@ struct HttpApi::Impl {
         // Video decoders Windows has, per codec, and which are hardware (GPU). Finds out why a
         // video decodes in software (e.g. the AV1 / HEVC Video Extension missing or GPU-less).
         // How NDI|HX inputs (H.264 / H.265 from encoder boxes) are decoded: {"gpuDecode": bool}.
+        // And {"evenFrames": bool}: canvases show a stream's frames one after another, a frame or
+        // so behind the newest, instead of the newest each time they draw (io/frame_pacer.hpp).
         // "available" is false on an engine without NDI.
         s.Get("/api/system/ndi", guard([this](const httplib::Request&, httplib::Response& res) {
             std::lock_guard lock(engineSettingsMutex);
-            sendJson(res, {{"gpuDecode", ndiGpuDecode}, {"available", canvases.ndi() != nullptr}});
+            sendJson(res, {{"gpuDecode", ndiGpuDecode}, {"evenFrames", ndiEvenFrames}, {"available", canvases.ndi() != nullptr}});
         }));
         s.Put("/api/system/ndi", guard([this](const httplib::Request& req, httplib::Response& res) {
             json body = parseBody(req);
             std::lock_guard lock(engineSettingsMutex);
             ndiGpuDecode = body.value("gpuDecode", ndiGpuDecode);
+            ndiEvenFrames = body.value("evenFrames", ndiEvenFrames);
             saveEngineSettings();
-            if (NdiSystem* ndi = canvases.ndi()) ndi->setGpuDecode(ndiGpuDecode);
-            sendJson(res, {{"gpuDecode", ndiGpuDecode}, {"available", canvases.ndi() != nullptr}});
+            if (NdiSystem* ndi = canvases.ndi()) ndi->setGpuDecode(ndiGpuDecode), ndi->setEvenFrames(ndiEvenFrames);
+            sendJson(res, {{"gpuDecode", ndiGpuDecode}, {"evenFrames", ndiEvenFrames}, {"available", canvases.ndi() != nullptr}});
         }));
         // Where the engine's CPU time goes: {cores, machinePercent, enginePercent, threads: [{name,
         // threads, percent}]}, busiest first; "percent" is of one core. Measures for ?ms= (default

@@ -940,6 +940,9 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                     s.texCount = 0;
                     s.hasFrame = false;  // until the pass below gives it the other layer's
                 }
+                // A layer drawn at the canvas's full rate gets its frames one after another instead
+                // of the newest each time (io/frame_pacer.hpp).
+                s.rx->pace(!idle_ && !follower && needed.count(id) && ndi_ && ndi_->evenFrames() ? layout.frameRate : 0.0);
                 InputFrame f;
                 if (s.rx->acquireLatest(f) && (follower || !needed.count(id))) {
                     // Not on screen (switched off, covered, or off the canvas), or another layer
@@ -1010,6 +1013,8 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                 st["framesDrawn"] = s.drawn;
                 st["framesRepeated"] = s.repeated;
                 st["framesSkipped"] = s.skipped;
+                if (const NdiReceiver::Pacing p = s.rx->pacing(); p.step > 0)
+                    st["paced"] = {{"step", p.step}, {"behind", p.behind}, {"late", p.late}, {"hurried", p.hurried}, {"lost", p.lost}};
                 st["width"] = s.seenW;
                 st["height"] = s.seenH;
                 if (follower) st["sharedWith"] = follows[id];

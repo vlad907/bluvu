@@ -665,6 +665,12 @@ with tempfile.TemporaryDirectory() as tmp:
         check(call("PUT", "/api/system/ndi", {"gpuDecode": True})["gpuDecode"] is True, "GPU decoding can be switched on")
         check(json.load(open(f"{tmp}/data/engine.json")).get("ndiGpuDecode") is True, "and is kept for the next start (data/engine.json)")
         check(call("PUT", "/api/system/ndi", {"gpuDecode": False})["gpuDecode"] is False, "and off again")
+        ndi_set = json.loads(get("/api/system/ndi")[1])
+        check(ndi_set.get("evenFrames") is True, "an input's frames are shown one after another unless asked otherwise")
+        off = call("PUT", "/api/system/ndi", {"evenFrames": False})
+        check(off["evenFrames"] is False and off["gpuDecode"] is False and json.load(open(f"{tmp}/data/engine.json")).get("ndiEvenFrames") is False,
+              "that can be switched off by itself, and is kept for the next start")
+        check(call("PUT", "/api/system/ndi", {"evenFrames": True})["evenFrames"] is True, "and on again")
 
         print("endpoints:", flush=True)
         r = call("POST", "/api/endpoints/checkin", {"host": "WALL-PC.example.org", "dashboardPort": 9000, "screens": [], "panels": []})
@@ -971,6 +977,11 @@ nn = subprocess.run([args.engine, "--net-self-test"], capture_output=True, text=
 print("".join("  " + line + "\n" for line in nn.stdout.splitlines()), end="", flush=True)
 check(nn.returncode == 0 and "all passed" in nn.stdout, "bytes in and out, multicast and broadcast apart, discards; and this machine's own adapters")
 
+print("a stream's frames are shown one after another:", flush=True)
+pp = subprocess.run([args.engine, "--pacer-self-test"], capture_output=True, text=True, timeout=120)
+print("".join("  " + line + "\n" for line in pp.stdout.splitlines()), end="", flush=True)
+check(pp.returncode == 0 and "all passed" in pp.stdout, "frames arriving unevenly are shown evenly, at the canvas's rate, a multiple and a fraction of it; a stream that stops, a canvas that stands still")
+
 print("graphics cards slowed down by heat are noticed:", flush=True)
 tt = subprocess.run([args.engine, "--heat-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in tt.stdout.splitlines()), end="", flush=True)
@@ -990,7 +1001,7 @@ with tempfile.TemporaryDirectory() as tmp:
     json.dump(layout, open(f"{tmp}/layouts/ci.json", "w"))
     log = open(os.path.join(args.out, "engine-retry.log"), "w")
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci", "--port", str(args.port)],
-                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4"))
+                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
     try:
         for _ in range(60):
             try:
@@ -1109,6 +1120,40 @@ with tempfile.TemporaryDirectory() as tmp:
         check(abs(drawn + skipped - arrived) <= 3, f"and the frames it never drew are counted as passed over ({arrived} arrived: {drawn} drawn, {skipped} passed over)")
         call("DELETE", f"/api/sources/{small}")
         call("DELETE", f"/api/sources/{whole}")
+
+        # A stream whose frames arrive unevenly ("TEST (X)": each up to two frames' time late, at
+        # the canvas's own rate). Shown one after another, next to none is shown twice or passed
+        # over; taking the newest each time, as before, about one canvas frame in four is a repeat.
+        print("a stream whose frames arrive unevenly is shown evenly:", flush=True)
+        uneven = call("POST", "/api/sources", {"name": "uneven", "type": "ndi", "ndiName": "TEST (X)", "rect": {"x": 0, "y": 0, "w": 3840, "h": 2160}})["id"]
+        def evenness():
+            m = call("GET", "/api/metrics")
+            src = next(x for x in m["sources"] if x["id"] == uneven)
+            return (m["engine"]["frameId"], src["framesRepeated"], src["framesSkipped"], m["engine"]["lateFrames"]), src.get("paced")
+        def measure():
+            # A picture is asked for before each wait: a canvas nobody watches goes idle after 15 s,
+            # and an idle canvas neither paces nor counts (a slow machine takes that long here).
+            frame("out-1")
+            pause(2.0, 24)  # settled: it has been caught short once or twice and dropped back
+            frame("out-1")
+            a, _ = evenness()
+            pause(3.0, 40)
+            b, how = evenness()
+            frames, again, skipped, late = (y - x for x, y in zip(a, b))
+            return frames, again, skipped, late, how
+        frames, again, skipped, late, how = measure()
+        call("PUT", "/api/system/ndi", {"evenFrames": False})
+        frames0, again0, skipped0, late0, how0 = measure()
+        call("PUT", "/api/system/ndi", {"evenFrames": True})
+        frames1, again1, skipped1, late1, how1 = measure()
+        check(how0 is None and again0 >= frames0 // 8 and skipped0 >= frames0 // 8,
+              f"taking the newest frame each time, many are shown twice and as many passed over ({frames0} canvas frames: {again0} again, {skipped0} passed over)")
+        check(how is not None and how.get("step") == 1 and again + skipped <= max(4, frames // 20) + 3 * late,
+              f"shown one after another, next to none ({frames} canvas frames: {again} again, {skipped} passed over, the canvas late {late} times; {how})")
+        check(how1 is not None and again1 + skipped1 <= max(4, frames1 // 20) + 3 * late1,
+              f"and again after it was switched off and back on ({frames1} canvas frames: {again1} again, {skipped1} passed over, the canvas late {late1} times)")
+        check(how is not None and how.get("behind", 9) <= 4, f"within a few frames of the newest ({how})")
+        call("DELETE", f"/api/sources/{uneven}")
 
         # Nobody watching: no receiver on any stream (this test NDI system has none), no screen,
         # nobody asking for a picture. The canvas drops to a few frames a second, and is back

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, type NdiSettingsState } from "./api";
 
-// Settings -> Media: how the engine decodes NDI|HX inputs (H.264 / H.265 from encoder boxes).
+// Settings -> Media: how the engine shows NDI inputs' frames, and decodes NDI|HX inputs (H.264 / H.265
+// from encoder boxes).
 export function NdiSettings({ onError }: { onError: (e: unknown) => void }) {
-  const [state, setState] = useState<{ gpuDecode: boolean; available: boolean } | null>(null);
+  const [state, setState] = useState<NdiSettingsState | null>(null);
   useEffect(() => {
     api.ndiSettings().then(setState).catch(onError);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -12,6 +13,20 @@ export function NdiSettings({ onError }: { onError: (e: unknown) => void }) {
       <div className="list-head">
         <h3>NDI inputs</h3>
       </div>
+      <label className="toggle">
+        <input
+          type="checkbox"
+          checked={state?.evenFrames !== false}
+          disabled={!state}
+          onChange={(e) => api.putNdiSettings({ evenFrames: e.target.checked }).then(setState).catch(onError)}
+        />
+        Show each input's frames one after another
+      </label>
+      <small className="muted">
+        An input's frames arrive a few milliseconds early or late. With this on, each canvas holds them for a frame or two (about 30 ms at 60 fps) and shows
+        them in order, one per frame of its own. Off, it shows whichever frame is newest each time it draws, which shows some frames twice and passes over
+        others: a stutter in slow pans. It takes effect at once on every canvas. Turn it off only to compare.
+      </small>
       <label className="toggle">
         <input
           type="checkbox"

@@ -2,6 +2,7 @@
 // implementation, compiled in when the NDI SDK is available.
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -55,8 +56,21 @@ public:
     // Older frames are discarded by the receiver (bounded, latest-wins).
     virtual bool acquireLatest(InputFrame& out) = 0;
     virtual void release(InputFrame& frame) = 0;
-    // The newest frame is handed out once more by the next acquireLatest(), though it was taken before.
+    // The frame on show is handed out once more by the next acquireLatest(), though it was taken before.
     virtual void takeAgain() {}
+    // Before each acquireLatest(): the canvas draws `canvasFps` frames a second and wants this
+    // stream's frames one after another, a frame or so behind the newest (io/frame_pacer.hpp),
+    // rather than the newest each time. 0 = the newest each time.
+    virtual void pace(double /*canvasFps*/) {}
+    // How it is being paced: stream frames per canvas frame (0 = not paced), frames that have
+    // arrived beyond the one on show, and the times the wanted frame wasn't there yet, a frame
+    // was passed over to catch up, and the canvas was so far behind that its frame was gone.
+    struct Pacing {
+        double step = 0;
+        int behind = 0;
+        uint64_t late = 0, hurried = 0, lost = 0;
+    };
+    virtual Pacing pacing() const { return {}; }
     virtual bool connected() const = 0;      // a frame arrived in the last second
     virtual double inputFps() const = 0;
     virtual uint64_t framesReceived() const = 0;
@@ -86,6 +100,13 @@ public:
     // or, when asked, on the GPU's video decoder. Applies to the sources connected now and later.
     virtual void setGpuDecode(bool) {}
     virtual bool gpuDecode() const { return false; }
+    // Canvases show a stream's frames one after another (NdiReceiver::pace) or, off, the newest
+    // each time they draw, as they did before. For every canvas, at once.
+    void setEvenFrames(bool on) { evenFrames_ = on; }
+    bool evenFrames() const { return evenFrames_; }
+
+private:
+    std::atomic<bool> evenFrames_{true};
 };
 
 // Returns nullptr (with a reason) when built without the SDK or the runtime is missing.

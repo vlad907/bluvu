@@ -17,6 +17,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -25,6 +26,7 @@
 
 #include "audio/audio_ring.hpp"
 #include "core/metrics.hpp"
+#include "io/frame_pacer.hpp"
 #include "io/video_io.hpp"
 #include "util/cpu_usage.hpp"
 
@@ -115,7 +117,7 @@ public:
         stop_ = true;
         if (thread_.joinable()) thread_.join();
         std::lock_guard l(m_);
-        latest_.reset();
+        held_.clear();
     }
 
     bool ok() const { return h_->recv != nullptr; }
@@ -131,11 +133,18 @@ public:
             NDIlib_recv_send_metadata(h_->recv, &m);
         }
     }
-    // The newest frame and its number (0 = none yet).
-    std::shared_ptr<Frame> latest(uint64_t& seq) {
+    // The frame a canvas shows on this frame of its own, and its number (nullptr = none yet): the
+    // one its pacer picks from those held, which is the newest when `canvasFps` is 0.
+    std::shared_ptr<Frame> pick(FramePacer& pacer, double canvasFps, uint64_t& seq) {
+        if (canvasFps > 0) pacedAt_ = Clock::now();
+        const double fps = rate_.rate();
         std::lock_guard l(m_);
-        seq = seq_;
-        return latest_;
+        seq = 0;
+        if (held_.empty()) return nullptr;
+        const uint64_t oldest = seq_ - held_.size() + 1;
+        seq = pacer.pick(oldest, seq_, fps, canvasFps);
+        if (seq < oldest || seq > seq_) seq = seq_;  // not one that is held: the newest
+        return held_[static_cast<size_t>(seq - oldest)];
     }
     bool connected() const { return Clock::now() - lastFrame_.load() < std::chrono::seconds(1); }
     double inputFps() const { return rate_.rate(); }
@@ -163,9 +172,13 @@ private:
                 auto f = std::make_shared<Frame>();
                 f->h = h_;
                 f->v = v;
+                // The last few are kept while a canvas shows them one after another (FramePacer),
+                // just the newest otherwise. Older ones are freed, unless a canvas is copying one.
+                const size_t keep = Clock::now() - pacedAt_.load() < std::chrono::seconds(2) ? static_cast<size_t>(FramePacer::kHeld) : 1;
                 std::lock_guard l(m_);
-                latest_ = std::move(f);  // latest wins: an older frame nobody took is freed
+                held_.push_back(std::move(f));
                 ++seq_;
+                while (held_.size() > keep) held_.pop_front();
             }
             if (Clock::now() - lastPerf > std::chrono::seconds(1)) {
                 lastPerf = Clock::now();
@@ -181,24 +194,26 @@ private:
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::mutex m_;
-    std::shared_ptr<Frame> latest_;
-    uint64_t seq_ = 0;
+    std::deque<std::shared_ptr<Frame>> held_;  // the newest frames, oldest first
+    uint64_t seq_ = 0;                         // the number of the newest
+    std::atomic<Clock::time_point> pacedAt_{Clock::time_point{}};  // when a canvas last asked for frames in order
     std::atomic<uint64_t> received_{0}, dropped_{0};
     std::atomic<double> sentFps_{0};
     std::atomic<Clock::time_point> lastFrame_{Clock::time_point{}};
     RateMeter rate_;
 };
 
-// A canvas's view of a shared source: takes each new frame once.
+// A canvas's view of a shared source: takes each frame once, in the order its pacer gives.
 class NdiInput final : public NdiReceiver {
 public:
     explicit NdiInput(std::shared_ptr<NdiShared> shared) : s_(std::move(shared)) {}
 
     bool acquireLatest(InputFrame& out) override {
         uint64_t seq = 0;
-        auto f = s_->latest(seq);
-        if (!f || seq == taken_) return false;
+        auto f = s_->pick(pacer_, canvasFps_, seq);
+        if (!f || (seq == taken_ && !again_)) return false;
         taken_ = seq;
+        again_ = false;
         auto* held = new std::shared_ptr<NdiShared::Frame>(std::move(f));
         const auto& v = (*held)->v;
         out.data = v.p_data;
@@ -216,7 +231,9 @@ public:
         f.opaque = nullptr;
     }
 
-    void takeAgain() override { taken_ = 0; }
+    void takeAgain() override { again_ = true; }
+    void pace(double canvasFps) override { canvasFps_ = canvasFps; }
+    Pacing pacing() const override { return {pacer_.step(), pacer_.spare(), pacer_.late(), pacer_.hurried(), pacer_.lost()}; }
 
     bool connected() const override { return s_->connected(); }
     double inputFps() const override { return s_->inputFps(); }
@@ -226,7 +243,10 @@ public:
 
 private:
     std::shared_ptr<NdiShared> s_;
+    FramePacer pacer_;
+    double canvasFps_ = 0;
     uint64_t taken_ = 0;
+    bool again_ = false;
 };
 
 // Audio only: the source's audio, as float, into the ring with its arrival time.

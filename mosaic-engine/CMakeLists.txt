@@ -92,6 +92,7 @@ set(ENGINE_SOURCES
   engine/src/core/history.cpp
   engine/src/core/downloads.cpp
   engine/src/core/history_selftest.cpp
+  engine/src/io/frame_pacer_selftest.cpp
   engine/src/io/capture.cpp
 )
 if(MOSAIC_HAVE_NDI)
@@ -114,6 +115,24 @@ target_include_directories(mosaic_engine PRIVATE engine/src)
 target_include_directories(mosaic_engine SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(mosaic_engine PRIVATE nlohmann_json::nlohmann_json httplib::httplib)
 target_compile_definitions(mosaic_engine PRIVATE MOSAIC_VERSION="${PROJECT_VERSION}")
+
+# The NDI code is otherwise compiled only where the SDK is installed (the media server at a venue).
+# Without the SDK it is compiled here against a stand-in for the SDK's header, and linked into
+# nothing, so that a mistake in it stops this build and GitHub's check, not an update at a venue.
+if(NOT MOSAIC_HAVE_NDI)
+  add_library(ndi_compile_check OBJECT engine/src/io/ndi_sdk.cpp)
+  target_include_directories(ndi_compile_check PRIVATE engine/src tools/ndi_standin)
+  target_link_libraries(ndi_compile_check PRIVATE nlohmann_json::nlohmann_json)
+  target_compile_definitions(ndi_compile_check PRIVATE MOSAIC_HAVE_NDI=1)
+  if(WIN32)  # as the engine itself is compiled
+    target_compile_definitions(ndi_compile_check PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+    if(MSVC)
+      target_compile_options(ndi_compile_check PRIVATE /W3 /utf-8 /permissive-)
+    endif()
+  else()
+    target_compile_options(ndi_compile_check PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  endif()
+endif()
 
 if(MOSAIC_HAVE_NDI)
   target_include_directories(mosaic_engine PRIVATE ${NDI_INCLUDE_DIR})

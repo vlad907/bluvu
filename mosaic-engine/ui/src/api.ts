@@ -585,13 +585,16 @@ async function call<T>(method: string, path: string, body?: unknown, raw?: Blob,
   return data as T;
 }
 
+export type NdiSettingsState = { gpuDecode: boolean; evenFrames?: boolean; available: boolean };
+
 export const api = {
   security: () => call<{ pinSet: boolean; apiKeySet: boolean; locked: boolean }>("GET", "/api/security"),
   putSecurity: (s: { editorPin?: string; apiKey?: string }) => call<{ pinSet: boolean; apiKeySet: boolean }>("PUT", "/api/security", s),
   checkKey: () => call("POST", "/api/security/check", {}),
   // How this engine decodes NDI|HX inputs (H.264 / H.265 from encoder boxes): on the GPU or the CPU.
-  ndiSettings: () => call<{ gpuDecode: boolean; available: boolean }>("GET", "/api/system/ndi"),
-  putNdiSettings: (s: { gpuDecode: boolean }) => call<{ gpuDecode: boolean; available: boolean }>("PUT", "/api/system/ndi", s),
+  // And whether canvases show a stream's frames one after another or the newest each time they draw.
+  ndiSettings: () => call<NdiSettingsState>("GET", "/api/system/ndi"),
+  putNdiSettings: (s: { gpuDecode?: boolean; evenFrames?: boolean }) => call<NdiSettingsState>("PUT", "/api/system/ndi", s),
   history: (layoutId: string) => call<{ history: LayoutVersion[] }>("GET", `/api/layouts/${layoutId}/history`).then((r) => r.history),
   restore: (layoutId: string, version: string) => call("POST", `/api/layouts/${layoutId}/history/${version}/restore`, {}),
   getLayout: (id: string) => call<Layout>("GET", `/api/layouts/${id}`),
