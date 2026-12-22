@@ -89,7 +89,10 @@ if ($Role -eq "Server") {
         $ndiArgs = @("/NORESTART")
         if ($NdiSilent) { $ndiArgs += "/VERYSILENT", "/SUPPRESSMSGBOXES" }
         else { Write-Host "NDI's own installer opens now. Read and accept its licence, and finish it to go on." -ForegroundColor Yellow }
-        $p = Start-Process $NdiRuntimeInstaller -ArgumentList $ndiArgs -Wait -PassThru
+        # Not -Wait: that would also wait for the web page the installer may open to be closed.
+        $p = Start-Process $NdiRuntimeInstaller -ArgumentList $ndiArgs -PassThru
+        $null = $p.Handle   # keeps ExitCode readable
+        $p.WaitForExit()
         $dll = Find-NdiDll
         if (-not $dll) { throw "The NDI runtime isn't there after its installer ran (exit code $($p.ExitCode)). Nothing else was changed." }
     }
