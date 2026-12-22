@@ -34,6 +34,7 @@ BASE_DIR = Path(__file__).resolve().parent
 CONFIG_PATH = Path(os.environ.get("VIDEOWALL_CONFIG", BASE_DIR / "config.json"))
 STATIC_DIR = BASE_DIR / "static"
 LOG_DIR = BASE_DIR / "logs"
+PACKAGE_FILE = BASE_DIR / "PACKAGE-VERSION.txt"  # only in a prebuilt package: its first line is the version
 
 IS_WINDOWS = os.name == "nt"
 CREATE_NO_WINDOW = 0x08000000
@@ -1326,7 +1327,10 @@ update_state = {"busy": False}
 
 
 def app_version():
-    """The checked-out commit, short, read from .git (no git process)."""
+    """The checked-out commit, short, read from .git (no git process); for a prebuilt package
+    (packaging/windows), the commit it was built from."""
+    if PACKAGE_FILE.is_file():
+        return PACKAGE_FILE.read_text(encoding="utf-8-sig").splitlines()[0].strip()
     git = BASE_DIR / ".git"
     try:
         head = (git / "HEAD").read_text().strip()
@@ -1400,6 +1404,9 @@ def run_quietly(command, timeout):
 def self_update():
     """git pull; when that brought a new version, restart this dashboard on it. The Mosaic
     Receiver isn't touched here: it comes from the engine once the media server has rebuilt."""
+    if PACKAGE_FILE.is_file():
+        set_update_result("failed", "this PC was installed from a package: install the newer package on it")
+        return
     before = app_version()
     set_update_result("updating", "getting the latest version")
     code, output = run_quietly(["git", "-C", str(BASE_DIR), "pull", "--ff-only", "--autostash"], timeout=180)

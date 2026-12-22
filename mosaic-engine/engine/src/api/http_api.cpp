@@ -86,13 +86,17 @@ double nowSeconds() {
 
 // ---- updates ----
 
-// The git checkout this engine was built from: the first folder above the executable that has
-// .git and update.ps1 (the repository root), or empty.
+// Written into a prebuilt package (packaging/windows): its first line is the version.
+constexpr const char* kPackageFile = "PACKAGE-VERSION.txt";
+
+// The app's folder: the first one above the executable that is the git checkout this engine was
+// built from (.git and update.ps1) or an installed package (PACKAGE-VERSION.txt), or empty.
 std::filesystem::path findAppDir(std::filesystem::path dir) {
     std::error_code ec;
     dir = std::filesystem::absolute(dir, ec);
     for (int i = 0; i < 6 && !dir.empty(); ++i, dir = dir.parent_path()) {
         if (std::filesystem::exists(dir / ".git", ec) && std::filesystem::exists(dir / "update.ps1", ec)) return dir;
+        if (std::filesystem::exists(dir / kPackageFile, ec)) return dir;
         if (dir == dir.parent_path()) break;
     }
     return {};
@@ -106,9 +110,17 @@ std::string readFirstLine(const std::filesystem::path& p) {
     return line;
 }
 
-// The checked-out commit, short (as `git log` shows it), read from .git without running git.
-std::string gitVersion(const std::filesystem::path& appDir) {
+// Only a git checkout can update itself; a package is updated by installing a newer one.
+bool canSelfUpdate(const std::filesystem::path& appDir) {
+    std::error_code ec;
+    return !appDir.empty() && std::filesystem::exists(appDir / "update.ps1", ec);
+}
+
+// The checked-out commit, short (as `git log` shows it), read from .git without running git;
+// for a package, the commit it was built from.
+std::string appVersion(const std::filesystem::path& appDir) {
     if (appDir.empty()) return "";
+    if (std::string packaged = readFirstLine(appDir / kPackageFile); !packaged.empty()) return packaged;
     auto git = appDir / ".git";
     std::string head = readFirstLine(git / "HEAD");
     std::string hash = head;
@@ -1674,7 +1686,7 @@ struct HttpApi::Impl {
                                    {"update", c.value("update", json::object())}});
                 }
             }
-            sendJson(res, {{"server", {{"host", machine}, {"version", gitVersion(appDir)}, {"lastUpdate", lastUpdateResult(appDir)}, {"canUpdate", !appDir.empty()}}},
+            sendJson(res, {{"server", {{"host", machine}, {"version", appVersion(appDir)}, {"lastUpdate", lastUpdateResult(appDir)}, {"canUpdate", canSelfUpdate(appDir)}}},
                            {"receiverVersion", receiverPackage()["version"]},
                            {"request", request},
                            {"endpoints", pcs},
@@ -1685,7 +1697,8 @@ struct HttpApi::Impl {
             std::string target = body.value("target", "all");
             if (target != "all" && target != "receivers" && target != "server") return sendError(res, 400, "target is all, receivers or server");
             bool server = target != "receivers";
-            if (server && appDir.empty()) return sendError(res, 409, "can't update the media server: the engine isn't running from the video-wall-control folder");
+            if (server && !canSelfUpdate(appDir))
+                return sendError(res, 409, "can't update the media server from here: it was installed from a package (install the newer package on it), or isn't running from the video-wall-control folder");
             json reply;
             {
                 std::lock_guard lock(updateMutex);
@@ -2265,7 +2278,7 @@ struct HttpApi::Impl {
 
         // The history: a snapshot of everything every 5 s (its events are written as they happen,
         // the vitals in full every half minute).
-        history.event("server", "media server", "the engine started (version " + gitVersion(appDir) + ")", nowSeconds());
+        history.event("server", "media server", "the engine started (version " + appVersion(appDir) + ")", nowSeconds());
         gpuHealth.start();
         if (const char* env = std::getenv("MOSAIC_STALL_SECONDS"); env && std::atof(env) >= 1) stallSeconds = std::atof(env);
         historyThread = std::thread([this, groupSync] {

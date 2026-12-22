@@ -18,6 +18,9 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 # --- Locate pythonw.exe (windowless Python) -------------------------------
 function Find-PythonW {
+    # A prebuilt package (packaging/windows) brings its own Python.
+    $bundled = Join-Path $AppDir "runtime\python\pythonw.exe"
+    if (Test-Path $bundled) { return $bundled }
     $candidates = @()
     foreach ($launcher in @("py", "python")) {
         $cmd = Get-Command $launcher -ErrorAction SilentlyContinue

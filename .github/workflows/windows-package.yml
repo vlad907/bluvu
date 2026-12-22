@@ -1,0 +1,100 @@
+# Builds the prebuilt Windows package (packaging/windows) and tries it on a second, fresh machine:
+# installs a media server and a screen PC from it, checks they work together, installs again over
+# the top and removes it. The zip is this run's "Bluvu-Mosaic" artifact. Nothing is released.
+name: Windows package
+
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - "packaging/windows/**"
+      - "mosaic-engine/engine/**"
+      - "mosaic-engine/receiver/**"
+      - "mosaic-engine/CMakeLists.txt"
+      - "mosaic-engine/run-engine.ps1"
+      - "install*.ps1"
+      - "uninstall.ps1"
+      - "videowall.py"
+      - ".github/workflows/windows-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # As setup-receiver.ps1 does on a PC. Used to build only; none of it goes in the package.
+      - name: NDI SDK
+        shell: powershell
+        run: |
+          $ProgressPreference = "SilentlyContinue"
+          $exe = Join-Path $env:RUNNER_TEMP "ndi-sdk.exe"
+          Invoke-WebRequest -UseBasicParsing "https://downloads.ndi.tv/SDK/NDI_SDK/NDI%206%20SDK.exe" -OutFile $exe
+          $sig = Get-AuthenticodeSignature $exe
+          if ($sig.Status -ne "Valid") { throw "signature: $($sig.Status)" }
+          $p = Start-Process $exe -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-" -Wait -PassThru
+          if (-not (Test-Path "C:\Program Files\NDI\NDI 6 SDK\Include\Processing.NDI.Lib.h")) { throw "not installed (exit code $($p.ExitCode))" }
+
+      # The C++ runtime is linked in, so the PCs don't need Microsoft's redistributable.
+      - name: Engine and receiver
+        working-directory: mosaic-engine
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+          if ($LASTEXITCODE) { exit 1 }
+          if (-not (Select-String -Path build/CMakeCache.txt -Pattern "^NDI_LIBRARY:.*Processing\.NDI\.Lib\.x64" -Quiet)) { throw "built without NDI" }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE) { exit 1 }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -find "VC\Tools\MSVC\**\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          foreach ($exe in "mosaic_engine", "mosaic_receiver") {
+            $needs = & $vs /nologo /dependents "build\Release\$exe.exe" | Select-String "\.dll" | ForEach-Object { $_.Line.Trim() }
+            "$exe needs: $($needs -join ', ')"
+            if ($needs -match "^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)") { throw "$exe needs the C++ redistributable" }
+          }
+
+      - name: Editor
+        working-directory: mosaic-engine/ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Package
+        shell: powershell
+        run: .\packaging\windows\build-package.ps1 -Version $env:GITHUB_SHA.Substring(0, 7) -OutDir "$env:RUNNER_TEMP\package"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Bluvu-Mosaic
+          path: ${{ runner.temp }}/package/Bluvu-Mosaic
+          if-no-files-found: error
+
+  try:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: packaging/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: Bluvu-Mosaic
+          path: ${{ runner.temp }}/Bluvu-Mosaic
+      # No GPU here: the engine draws with Windows' software renderer.
+      - name: Install, check, update, remove
+        shell: powershell
+        run: .\packaging\windows\try-package.ps1 -Package "$env:RUNNER_TEMP\Bluvu-Mosaic"
+      - name: Logs
+        if: always()
+        shell: powershell
+        run: |
+          Get-ChildItem "C:\Program Files\Bluvu*\logs\*" -File -ErrorAction SilentlyContinue | ForEach-Object {
+            "======== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }

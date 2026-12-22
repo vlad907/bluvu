@@ -87,3 +87,13 @@ generated from `engine/src/render/shaders.hpp`.
   and pack in one pass), so the staging readback is half the size and there is no BGRA intermediate.
 - NDI input frames are uploaded into `DYNAMIC` textures with `Map(WRITE_DISCARD)`.
   Three textures rotate per source.
+
+## Prebuilt package
+
+A new venue doesn't need any of the above. The "Windows package" workflow builds a package with the
+engine, the receiver, the editor, the dashboard and its Python, and tries it on a fresh machine:
+GitHub → Actions → *Windows package* → a run → *Artifacts* → **Bluvu-Mosaic**. Unzip it on the PC and
+follow its `README.txt` (`packaging/windows/`). It contains none of NDI's files: the media server's
+installer runs NDI's own runtime installer, and the screen PCs get theirs from the media server.
+A PC installed this way is updated by installing a newer package, not with `update.bat` or the
+editor's Update button. A PC that runs from a git checkout is refused, so the two don't mix.
