@@ -74,14 +74,20 @@ Check "the media server lists it, with the Mosaic Receiver" ($ep.Count -eq 1 -an
 $dll = "$Screen\mosaic-engine\build\Release\Processing.NDI.Lib.x64.dll"
 Check "it gets the receiver and NDI's DLL from the media server" (Until 90 { Test-Path $dll })
 Check "its version shows on the media server" (Until 30 { @((Invoke-RestMethod http://127.0.0.1:8090/api/system/update).endpoints.version) -contains $version })
-$ErrorActionPreference = "Continue"   # its messages on stderr aren't errors
-$self = & "$Screen\mosaic-engine\build\Release\mosaic_receiver.exe" --self-test 4 2>&1
-Check "the receiver's self-test passes" ($LASTEXITCODE -eq 0) ($self -join " ")
-$ErrorActionPreference = "Stop"
+Check "the dashboard starts the receiver" (Until 60 { (Invoke-RestMethod http://127.0.0.1:8095/health -TimeoutSec 2).ok })
 
 Write-Host "---- remove"
 Check "uninstalls" ((Install @("-Uninstall", "-InstallDir", $Screen)) -eq 0)
 Check "nothing starts at logon any more" (-not (Get-ScheduledTask VideoWallControl -ErrorAction SilentlyContinue))
 Check "its files stay" (Test-Path "$Screen\config.json")
 Stop-Process -Id $engine.Id -Force
+
+# Last, with nothing else running: the dashboard ends any receiver it didn't start, and the
+# software-drawn engine takes the processor time this test measures.
+Write-Host "---- receiver's self-test"
+$ErrorActionPreference = "Continue"   # its messages on stderr aren't errors
+$self = & "$Screen\mosaic-engine\build\Release\mosaic_receiver.exe" --self-test 6 2>&1
+$code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
+Check "the receiver's self-test passes" ($code -eq 0) "exit code $code; $(($self | Select-String 'FAIL') -join '; ')"
 Write-Host "All checks passed."
