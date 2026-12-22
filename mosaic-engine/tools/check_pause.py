@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent.parent))  # what videowall.py imports from beside itself
 receiver = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else None
 work = Path(tempfile.mkdtemp())
 failures = []
@@ -81,6 +82,7 @@ def dashboard():
     vw.LOG_DIR = work / "logs"
     vw.RECEIVER_PORT = 18095
     vw.find_receiver_exe = lambda: exe
+    vw.mosaic_watchdog = lambda: None  # the engine is the stand-in above: never start or stop a real one
     vw.load_config()
     vw.config["mosaic"] = {"enabled": True, "host": "127.0.0.1", "port": server.server_address[1]}
     vw.config["manage_processes"] = False
