@@ -142,7 +142,7 @@ $cfg = Get-Content $config -Raw | ConvertFrom-Json
 $cfg | Add-Member -Force -NotePropertyName mosaic -NotePropertyValue ([pscustomobject]@{ enabled = $true; exe_path = ""; port = $EnginePort; args = @(); host = $MediaServer })
 [IO.File]::WriteAllText($config, ($cfg | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
 & (Join-Path $InstallDir "install.ps1")
-if (-not (Wait-For "http://127.0.0.1:8080/api/status" 60)) { throw "The dashboard didn't start. See $InstallDir\logs\videowall.log." }
+if (-not (Wait-For "http://127.0.0.1:8080/" 60)) { throw "The dashboard didn't start. See $InstallDir\logs\videowall.log." }
 
 $api = "http://${MediaServer}:$EnginePort/api/endpoints"
 $headers = @{}
