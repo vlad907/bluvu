@@ -66,7 +66,10 @@ Stop-ScheduledTask MosaicEngine; Unregister-ScheduledTask MosaicEngine -Confirm:
 Get-Process mosaic_engine -ErrorAction SilentlyContinue | Stop-Process -Force
 $engine = Start-Process "$Server\mosaic-engine\build\Release\mosaic_engine.exe" -WorkingDirectory "$Server\mosaic-engine" -PassThru -WindowStyle Hidden
 Check "the engine runs for the screen PC" (Until 60 { (Invoke-RestMethod http://127.0.0.1:8090/api/health -TimeoutSec 2).ok })
-Check "screen PC installs" ((Install @("-Role", "Screen", "-MediaServer", "bluvu-media", "-InstallDir", $Screen)) -eq 0)
+# With a PIN set first, as the README says to.
+$null = Invoke-RestMethod -Method Put http://127.0.0.1:8090/api/security -ContentType "application/json" -Body '{"editorPin": "2468"}'
+Check "the editor has a PIN" ((Invoke-RestMethod http://127.0.0.1:8090/api/security).locked)
+Check "screen PC installs" ((Install @("-Role", "Screen", "-MediaServer", "bluvu-media", "-Pin", "2468", "-InstallDir", $Screen)) -eq 0)
 $py = Get-CimInstance Win32_Process -Filter "Name = 'pythonw.exe'" | Select-Object -First 1
 Check "the dashboard runs on the package's own Python" ($py.ExecutablePath -like "$Screen\*") $py.ExecutablePath
 $ep = @((Invoke-RestMethod http://127.0.0.1:8090/api/endpoints).endpoints | Where-Object { $_.host -eq $env:COMPUTERNAME })

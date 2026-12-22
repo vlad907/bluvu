@@ -8,7 +8,7 @@ Needs Windows 10 or 11 (64-bit). Unzip this folder first; don't run it from insi
    Then open http://localhost:8090 and set a PIN in Settings.
 
 2. On each PC that drives screens: double-click "Install screen PC.bat" and type the media
-   server's name or IP address. It needs no internet, only the media server.
+   server's name or IP address, and the PIN. It needs no internet, only the media server.
 
 3. In the editor on the media server, choose under Endpoints what each screen shows.
 

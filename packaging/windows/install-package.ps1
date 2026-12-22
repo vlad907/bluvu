@@ -146,6 +146,11 @@ if (-not (Wait-For "http://127.0.0.1:8080/" 60)) { throw "The dashboard didn't s
 
 $api = "http://${MediaServer}:$EnginePort/api/endpoints"
 $headers = @{}
+if (-not $Pin) {
+    # Asked for only when the editor has one.
+    try { $locked = (Invoke-RestMethod "http://${MediaServer}:$EnginePort/api/security" -TimeoutSec 10).locked } catch { $locked = $false }
+    if ($locked) { $Pin = (Read-Host "The editor's PIN").Trim() }
+}
 if ($Pin) { $headers["X-Api-Key"] = $Pin }
 try {
     $list = Invoke-RestMethod $api -TimeoutSec 10
@@ -162,5 +167,5 @@ try {
     Write-Host "Next: choose what each screen shows in the editor, http://${MediaServer}:$EnginePort, under Endpoints."
 } catch {
     Write-Warning "This PC is installed, but couldn't be added on the media server ($($_.Exception.Message))."
-    Write-Warning "If the editor has a PIN, run this again and give it. Or open http://${MediaServer}:$EnginePort, Endpoints, 'Set up' next to $env:COMPUTERNAME, with Player: Mosaic Receiver."
+    Write-Warning "Run this again (check the PIN and the media server's address), or open http://${MediaServer}:$EnginePort, Endpoints, 'Set up' next to $env:COMPUTERNAME, with Player: Mosaic Receiver."
 }
