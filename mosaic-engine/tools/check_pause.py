@@ -1,0 +1,160 @@
+"""Checks "Stop for remote support" on a receiving PC (videowall.py): the player closes and stays
+closed while the dashboard keeps checking in, also through a restart of the dashboard, and it
+comes back when told to or when the time is up. Runs the real dashboard code against a stand-in
+engine, with the real receiver when given one, else a stand-in.
+  python tools/check_pause.py [path to mosaic_receiver]"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+receiver = str(Path(sys.argv[1]).resolve()) if len(sys.argv) > 1 else None
+work = Path(tempfile.mkdtemp())
+failures = []
+
+STAND_IN = """#!%s
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def reply(self):
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(200); self.end_headers(); self.wfile.write(b'{"ok": true, "displays": []}')
+    do_GET = do_PUT = reply
+    def log_message(self, *a): pass
+HTTPServer(("127.0.0.1", int(sys.argv[2])), H).serve_forever()
+""" % sys.executable
+
+
+def check(ok, what):
+    print(("ok    " if ok else "FAIL  ") + what, flush=True)
+    if not ok:
+        failures.append(what)
+
+
+def wait_for(fn, timeout=15):
+    end = time.time() + timeout
+    while time.time() < end:
+        if fn():
+            return True
+        time.sleep(0.1)
+    return False
+
+
+# The engine's side of a check-in.
+engine = {"paused_until": 0.0, "checkins": [], "up": True}
+
+
+class Engine(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if not engine["up"]:
+            self.send_error(503)
+            return
+        engine["checkins"].append(body)
+        reply = json.dumps({"endpoint": {"id": "pc", "name": "Wall PC", "player": "mosaic", "pausedSeconds": max(0, engine["paused_until"] - time.time())},
+                            "displays": [{"index": 1, "stream": "synthetic", "label": "One"}], "receiverPackage": None, "update": None}).encode()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(reply)
+
+    def log_message(self, *a):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Engine)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+
+
+def dashboard():
+    """The dashboard's code, freshly started (it reads its saved config again)."""
+    spec = importlib.util.spec_from_file_location("videowall", here.parent.parent / "videowall.py")
+    vw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(vw)
+    vw.CONFIG_PATH = work / "config.json"
+    vw.LOG_DIR = work / "logs"
+    vw.RECEIVER_PORT = 18095
+    vw.find_receiver_exe = lambda: exe
+    vw.load_config()
+    vw.config["mosaic"] = {"enabled": True, "host": "127.0.0.1", "port": server.server_address[1]}
+    vw.config["manage_processes"] = False
+    vw.state["phase"] = "running"
+    return vw
+
+
+if receiver:
+    exe = receiver
+else:
+    exe = str(work / "mosaic_receiver")
+    Path(exe).write_text(STAND_IN)
+    os.chmod(exe, 0o755)
+
+vw = dashboard()
+up = lambda: vw.receiver_call("GET", "/health") is not None
+try:
+    vw.endpoint_checkin()
+    check(wait_for(up), "the player runs")
+    check(engine["checkins"][-1].get("canPause") is not None, "the PC says whether it can be stopped from the editor")
+    vw.endpoint_checkin()
+    check(engine["checkins"][-1]["canPause"] is True and engine["checkins"][-1]["paused"] is False, "it can, and it isn't stopped")
+
+    engine["paused_until"] = time.time() + 60
+    vw.endpoint_checkin()
+    check(not up(), "told to stop, it closes the player at that check-in")
+    check(vw.endpoint_state.get("hurry") is True, "and checks in again right away")
+    vw.endpoint_checkin()
+    check(engine["checkins"][-1]["paused"] is True, "that check-in tells the engine the player is closed")
+    for _ in range(3):
+        vw.watchdog_tick()
+        vw.endpoint_checkin()
+    check(not up(), "the watchdog and later check-ins leave it closed")
+    check("remote support" in vw.status_payload()["phase"], "the PC's own dashboard says why")
+
+    # A player that got started anyway (one starting up at that very moment).
+    until, vw.config["paused_until"] = vw.config["paused_until"], 0
+    vw.receiver_state["last_start"] = 0
+    vw.start_receiver()
+    started = up()
+    vw.config["paused_until"] = until
+    vw.save_config()
+    vw.watchdog_tick()
+    check(started and not up(), "one that was just starting is closed again by the watchdog")
+
+    engine["up"] = False
+    vw = dashboard()
+    check(50 < vw.paused_seconds() <= 60, "after a restart of the dashboard it still knows it's stopped")
+    vw.sync_receiver()
+    vw.watchdog_tick()
+    vw.endpoint_checkin()
+    check(not up(), "and stays closed, also with the engine away")
+    engine["up"] = True
+
+    engine["paused_until"] = 0
+    vw.endpoint_checkin()
+    check(wait_for(up), "told to start again, the player is back at that check-in")
+    check(vw.status_payload()["phase"] == "running", "and the dashboard reads as running")
+
+    engine["paused_until"] = time.time() + 12
+    vw.endpoint_checkin()
+    stopped = not up()
+    engine["up"] = False
+    time.sleep(5)
+    vw.watchdog_tick()
+    held = not up()
+    time.sleep(8)
+    vw.watchdog_tick()
+    check(stopped and held and wait_for(up), "with the engine away it starts again by itself when the time is up")
+
+    vw.config["paused_until"] = time.time() + 30 * 86400
+    check(vw.paused_seconds() == 0, "an end time weeks away (the PC's clock jumped) doesn't keep it stopped")
+finally:
+    vw.stop_receiver()
+    shutil.rmtree(work, ignore_errors=True)
+print("\n%s" % ("%d check(s) FAILED" % len(failures) if failures else "all checks passed"))
+sys.exit(1 if failures else 0)
