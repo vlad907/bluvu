@@ -106,7 +106,7 @@ try:
     vw.endpoint_checkin()
     check(engine["checkins"][-1]["canPause"] is True and engine["checkins"][-1]["paused"] is False, "it can, and it isn't stopped")
 
-    engine["paused_until"] = time.time() + 60
+    engine["paused_until"] = time.time() + 600  # far longer than these checks take, also on a slow machine
     vw.endpoint_checkin()
     check(not up(), "told to stop, it closes the player at that check-in")
     check(vw.endpoint_state.get("hurry") is True, "and checks in again right away")
@@ -130,7 +130,7 @@ try:
 
     engine["up"] = False
     vw = dashboard()
-    check(50 < vw.paused_seconds() <= 60, "after a restart of the dashboard it still knows it's stopped")
+    check(300 < vw.paused_seconds() <= 600, "after a restart of the dashboard it still knows it's stopped")
     vw.sync_receiver()
     vw.watchdog_tick()
     vw.endpoint_checkin()
