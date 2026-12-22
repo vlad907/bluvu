@@ -233,11 +233,11 @@ export function EndpointPanel({
                 Stop for remote support
               </button>
               <select value={pauseFor} title="It starts again by itself after this long" onChange={(e) => setPauseFor(+e.target.value)}>
-                <option value={15}>for 15 min at most</option>
-                <option value={30}>for 30 min at most</option>
-                <option value={60}>for 1 hour at most</option>
-                <option value={120}>for 2 hours at most</option>
-                <option value={240}>for 4 hours at most</option>
+                <option value={15}>15 min</option>
+                <option value={30}>30 min</option>
+                <option value={60}>1 hour</option>
+                <option value={120}>2 hours</option>
+                <option value={240}>4 hours</option>
               </select>
             </div>
             {endpoint.online && !endpoint.canPause && <small className="wide-note muted">This PC needs updating before it can be stopped from here.</small>}
