@@ -231,12 +231,6 @@ The receiver measures it and corrects it:
 - `screenSpreadNowMs` (last ~2 s) shows the result; it should drop to about 0 a few seconds after the
   receiver starts.
 
-- Windows doesn't always say when a display shows a picture. Then nothing can be measured, and nothing is
-  held back: `timed` is false for that display and the receiver logs it (before this, its zeros read as "in
-  step" while the top row of the venue's 2x2 ran a refresh behind). Set the hold-back by hand there: "Hold
-  back" on each display in the editor, `"hold": 0..2` in the display's config (absent or -1 = as measured). It
-  applies within seconds, without making the windows again, also with "Line up this PC's screens" off.
-
 It's on by default (`"compensate": true` in the receiver config). The self-test simulates two late
 displays and checks the other two get held back and all four line up, also on a slow GPU.
 `compensationChanges` counts hold-back changes since the receiver started: it should stay at the
