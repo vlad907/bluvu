@@ -126,7 +126,7 @@ export function EndpointPanel({
   const [pauseFor, setPauseFor] = useState(30);
   const paused = minutesLeft(endpoint);
   const pause = (on: boolean, minutes?: number) => api.pauseEndpoint(endpoint.id, on, minutes).then(onChanged).catch(onError);
-  const slots: EndpointDisplay[] = endpoint.displays.map(({ screen, output, part, blank, hold }) => ({ screen, output, ...(part ? { part } : {}), ...(blank ? { blank: true } : {}), ...(hold !== undefined ? { hold } : {}) }));
+  const slots: EndpointDisplay[] = endpoint.displays.map(({ screen, output, part, blank }) => ({ screen, output, ...(part ? { part } : {}), ...(blank ? { blank: true } : {}) }));
   // Ways to cut one stream across several screens: [label, cols, rows].
   const GRIDS: [string, number, number][] = [
     ["2×2", 2, 2],
@@ -327,13 +327,6 @@ export function EndpointPanel({
                   : "not measurable on this PC"}
               </b>
             </div>
-            {endpoint.online && endpoint.displays.some((d) => d.timed === false && !d.blank) && (
-              <small className="warn">
-                Windows doesn't say when display{endpoint.displays.filter((d) => d.timed === false && !d.blank).length > 1 ? "s" : ""}{" "}
-                {endpoint.displays.filter((d) => d.timed === false && !d.blank).map((d) => d.index).join(", ")} show a picture, so this PC's screens can't be lined up by
-                measuring. If some look a refresh behind, hold the others back under Displays.
-              </small>
-            )}
             {(() => {
               // Displays Windows shows a refresh later (composited) and the hold-back that matches them.
               const late = endpoint.displays.filter((d) => (d.windowsLateMs ?? 0) > 8).map((d) => d.index);
@@ -489,8 +482,7 @@ export function EndpointPanel({
                 <small className="muted grow">
                   {state}
                   {d.fps !== undefined && endpoint.player === "mosaic" ? ` · ${d.fps.toFixed(0)} fps` : ""}
-                  {endpoint.player === "mosaic" && endpoint.online && d.timed === false ? " · timing not measured" : ""}
-                  {endpoint.player === "mosaic" && d.timed !== false && d.offsetMaxMs !== undefined && endpoint.receiver?.timing === "measured"
+                  {endpoint.player === "mosaic" && d.offsetMaxMs !== undefined && endpoint.receiver?.timing === "measured"
                     ? ` · +${(d.offsetMs ?? 0).toFixed(1)} ms (max ${d.offsetMaxMs.toFixed(1)})`
                     : ""}
                   {d.heldRefreshes ? ` · held back ${d.heldRefreshes} refresh${d.heldRefreshes > 1 ? "es" : ""}` : ""}
@@ -547,18 +539,6 @@ export function EndpointPanel({
                   />
                   Off (black)
                 </label>
-              )}
-              {endpoint.player === "mosaic" && (
-                <select
-                  value={d.hold ?? ""}
-                  title="Some screens show each frame a refresh later than the others on the same PC. The receiver measures this and holds the sooner ones back. When it can't be measured (a tear along the seam while the numbers look right), hold the sooner screens back here by hand. One refresh is 1/60 of a second on a 60 Hz screen. Takes effect within seconds, without a restart."
-                  onChange={(e) => setSlot(i, { hold: e.target.value === "" ? undefined : +e.target.value })}
-                >
-                  <option value="">Hold back: as measured</option>
-                  <option value="0">Hold back: never</option>
-                  <option value="1">Hold back: 1 refresh</option>
-                  <option value="2">Hold back: 2 refreshes</option>
-                </select>
               )}
               {d.part && (
                 <div
