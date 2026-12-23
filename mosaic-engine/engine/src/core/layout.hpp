@@ -172,6 +172,9 @@ struct EndpointDisplay {
     // Switched off: the screen shows black instead of its output, and the PC and its other screens
     // carry on (for a monitor that can't be powered down by itself). Mosaic Receiver only.
     bool blank = false;
+    // Refreshes the screen is held back, set by hand (0..2; -1 = as the receiver measures). For a PC
+    // where Windows shows some screens a refresh late without saying so. Mosaic Receiver only.
+    int hold = -1;
 };
 
 // A sound output of the media server: one NDI source's audio, played on one of the PC's sound

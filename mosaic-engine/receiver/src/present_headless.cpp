@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <thread>
 
 #include "presenter.hpp"
@@ -52,9 +53,11 @@ public:
             if (probe_ && w < specs_.size()) probes_[w] = centreColour(tiles, static_cast<int>(w));
             if (cost_ > 0) preciseSleepUntil(Clock::now() + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(cost_)));
             int64_t now = micros(Clock::now());
-            const int extra = w < extra_.size() ? extra_[w] : 0;
+            const int raw = w < extra_.size() ? extra_[w] : 0;
+            const int extra = std::abs(raw);  // below zero: that late too, but never reported (see presenter.hpp)
             int64_t tick = refreshAfter(now) + extra;
-            t = {true, ++counts_[w], counts_[w], static_cast<uint32_t>(tick), micros(start_) + static_cast<int64_t>(tick * 1e6 / hz_) - (extra ? 0 : early_), lastRefresh_, now, true};
+            ++counts_[w];
+            t = {true, counts_[w], raw < 0 ? 0 : counts_[w], static_cast<uint32_t>(tick), micros(start_) + static_cast<int64_t>(tick * 1e6 / hz_) - (extra ? 0 : early_), lastRefresh_, now, true};
         }
     }
     std::vector<PresentTiming> timings() override { return timings_; }

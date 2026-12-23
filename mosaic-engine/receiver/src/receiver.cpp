@@ -37,6 +37,10 @@ std::string localTime(std::chrono::system_clock::time_point t) {
     return out;
 }
 
+// This many of a display's presents (~5 s at 30 fps) without Windows naming one as on screen: the
+// display can't be measured.
+constexpr uint64_t kUntimed = 150;
+
 static WindowSpec rectFrom(const json& j, WindowSpec def) {
     if (!j.is_object()) return def;
     return {j.value("x", def.x), j.value("y", def.y), j.value("w", def.w), j.value("h", def.h)};
@@ -66,6 +70,7 @@ void from_json(const json& j, ReceiverConfig& c) {
             dc.cropW = std::clamp(cr.value("w", 1.0), 0.01, 1.0 - dc.cropX);
             dc.cropH = std::clamp(cr.value("h", 1.0), 0.01, 1.0 - dc.cropY);
         }
+        dc.hold = std::clamp(d.value("hold", -1), -1, kPictureHistory - 2);
         dc.synthetic = d.value("synthetic", json::object());
         dc.identify = d.value("identify", json::object());
         c.displays.push_back(dc);
@@ -81,6 +86,7 @@ json to_json(const ReceiverConfig& c) {
                             {"window", {{"x", d.window.x}, {"y", d.window.y}, {"w", d.window.w}, {"h", d.window.h}}},
                             {"tile", {{"x", d.tile.x}, {"y", d.tile.y}, {"w", d.tile.w}, {"h", d.tile.h}}},
                             {"crop", {{"x", d.cropX}, {"y", d.cropY}, {"w", d.cropW}, {"h", d.cropH}}},
+                            {"hold", d.hold},
                             {"synthetic", d.synthetic},
                             {"identify", d.identify}});
     return {{"displays", displays}, {"lagFrames", c.lagFrames}, {"lostAfterMs", c.lostAfterMs}, {"flashTest", c.flashTest}, {"plainScaling", c.plainScaling}, {"compensate", c.compensate}, {"bufferMs", c.bufferMs}};
@@ -249,6 +255,18 @@ void Receiver::apply(const ReceiverConfig& c) {
         windowSpecs_ = windows;
     } else {
         for (auto& tr : windows_) tr.lastFrameId = tr.frameId = 0;
+    }
+    // Hold-backs set by hand apply at once. One no longer set goes back to what is measured (none
+    // where nothing can be).
+    for (size_t w = 0; w < windows_.size(); ++w) {
+        int manual = -1;
+        for (size_t i = 0; i < tiles_.size() && manual < 0; ++i)
+            if (tiles_[i].window == static_cast<int>(w)) manual = c.displays[i].hold;
+        auto& tr = windows_[w];
+        if (manual >= 0) tr.hold = manual;
+        else if (tr.manualHold >= 0) tr.hold = 0;
+        if (manual != tr.manualHold) tr.want = tr.wantCount = 0;
+        tr.manualHold = manual;
     }
     presenter_->setProbe(c.probe);
     presenter_->setPlainScaling(c.plainScaling);
@@ -496,6 +514,7 @@ void Receiver::frame() {
         return v.empty() ? 0.0 : sum / static_cast<double>(v.size());
     };
     bool timingOk = !windows_.empty() && std::all_of(windows_.begin(), windows_.end(), [](auto& w) { return w.valid; });
+    auto isTimed = [](const WindowTrack& w) { return w.untimed < kUntimed; };
     json displays = json::array();
     for (size_t i = 0; i < active_.displays.size(); ++i) {
         const auto& d = active_.displays[i];
@@ -511,6 +530,8 @@ void Receiver::frame() {
                             {"offsetMaxMs", tiles_[i].window < static_cast<int>(windows_.size()) ? maxOf(windows_[tiles_[i].window].offsets) : 0.0},
                             {"missedRefreshes", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].missed : 0},
                             {"windowsLateMs", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].lateMs : 0.0},
+                            // False: Windows doesn't say when this display shows a picture, so the figures above are no measurement.
+                            {"timed", tiles_[i].window < static_cast<int>(windows_.size()) && isTimed(windows_[tiles_[i].window])},
                             {"heldRefreshes", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].hold : 0},
                             {"fps", displayStream_[i] < static_cast<int>(streamFps_.size()) ? streamFps_[displayStream_[i]] : 0.0},
                             {"received", s.input ? s.input->queue().received() : 0},
@@ -580,6 +601,14 @@ void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
             tr.pending.push_back({t.presentCount, id && id != tr.lastFrameId ? id : 0, t.refreshMicros + static_cast<int64_t>(behind * periodUs)});
             if (tr.pending.size() > 32) tr.pending.pop_front();
             if (id) tr.lastFrameId = id;
+            // Windows answers but never names one of our presents: this display can't be measured,
+            // and neither can how the others compare with it. Said once, with what it did answer.
+            if (++tr.untimed == kUntimed && !tr.untimedLogged) {
+                tr.untimedLogged = true;
+                std::cerr << "[receiver] window " << w << ": Windows doesn't say when its pictures reach the screen (present " << t.presentCount
+                          << ", newest on screen " << t.syncPresentCount << (t.valid ? "" : ", no statistics")
+                          << "); the displays can't be lined up by measuring, set a hold-back by hand\n";
+            }
         }
         tr.valid = t.valid;
         if (!t.valid) continue;
@@ -601,6 +630,7 @@ void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
                         screenSkipped_ = std::max(screenSkipped_, skipped);
                     }
                 }
+                tr.untimed = 0;
                 tr.lateUs.push_back(static_cast<double>(lateUs));
                 if (tr.lateUs.size() > 180) tr.lateUs.pop_front();
                 if (p.frameId) {
@@ -697,7 +727,7 @@ void Receiver::updateCompensation() {
         // Each display's own lateness (on screen minus when it was due), not its lateness on the
         // frames every display happened to show: when two rows of a wall were judged on different
         // frames, neither row had anything to be compared with and nothing was held back.
-        if (windows_[w].lateUs.size() < 20) measured = false;
+        if (windows_[w].lateUs.size() < 20 || windows_[w].untimed >= kUntimed) measured = false;
         else late[w] = median(windows_[w].lateUs) / 1000.0;
     }
     if (measured) {
@@ -707,6 +737,7 @@ void Receiver::updateCompensation() {
     double latest = measured ? *std::max_element(late.begin(), late.end()) : 0;
     for (size_t w = 0; w < windows_.size(); ++w) {
         auto& tr = windows_[w];
+        if (tr.manualHold >= 0) continue;  // set by hand
         if (!active_.compensate || windows_.size() < 2) {
             tr.hold = tr.want = tr.wantCount = 0;
             continue;
