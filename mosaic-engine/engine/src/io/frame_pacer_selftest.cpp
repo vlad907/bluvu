@@ -19,7 +19,6 @@ struct Sim {
     double tickJitterMs = 0.3;  // and the canvas draws up to this much early or late
     double phase = 0;           // where in a frame's time the canvas draws (0..1)
     double seconds = 600;
-    double pauseMs = 0;         // once a second the stream sends nothing for this long, then all of it at once
     bool paced = true;
     double stopFrom = -1, stopTo = -1;    // the stream sends nothing in between
     double stillFrom = -1, stillTo = -1;  // the canvas draws nothing in between
@@ -52,9 +51,7 @@ Run run(const Sim& c) {
         const double due = static_cast<double>(n) * ts;
         if (due > c.seconds + 1) break;
         if (due >= c.stopFrom && due < c.stopTo) continue;
-        double at = due + frames.unit() * c.jitterMs / 1000;
-        if (const double into = due - std::floor(due); c.pauseMs > 0 && into < c.pauseMs / 1000) at = std::max(at, std::floor(due) + c.pauseMs / 1000);
-        last = std::max(last + 1e-5, at);
+        last = std::max(last + 1e-5, due + frames.unit() * c.jitterMs / 1000);
         arrive.push_back(last);
     }
     // The rate as the engine measures it: counted over each second, 0 after two seconds of nothing.
@@ -75,7 +72,7 @@ Run run(const Sim& c) {
             lastArrival = t;
         }
         const uint64_t newest = arrived;
-        const uint64_t oldest = newest > static_cast<uint64_t>(r.pacer.held()) ? newest - static_cast<uint64_t>(r.pacer.held()) + 1 : (newest ? 1 : 0);
+        const uint64_t oldest = newest > FramePacer::kHeld ? newest - FramePacer::kHeld + 1 : (newest ? 1 : 0);
         const bool on = c.paced && !(now >= c.offFrom && now < c.offTo);
         r.at.push_back(now);
         r.newest.push_back(newest);
@@ -173,35 +170,6 @@ int pacerSelfTest() {
         }
         check(worst <= 4, "frames arriving up to 12 ms out, in clumps: at most " + std::to_string(worst) + " repeats or jumps in ten minutes once settled (it fell short " +
                               std::to_string(late) + " times in all)");
-    }
-    // A stream that pauses once a second and then sends everything at once (a 4K box at the venue):
-    // more than the five frames held at first. It asks for more, and then follows it evenly.
-    {
-        int worst = 0, back = 0, most = 0, least = FramePacer::kMostHeld;
-        double meanSpare = 0;
-        for (double pause : {60.0, 80.0, 100.0, 130.0})
-            for (int p = 0; p < 8; ++p) {
-                Sim c;
-                c.phase = p / 8.0;
-                c.pauseMs = pause;
-                Run r = run(c);
-                const Count n = count(r, 1, 30);
-                worst = std::max(worst, n.uneven);
-                back += count(r, 1, 0).back;
-                most = std::max(most, r.pacer.held());
-                if (pause >= 100) least = std::min(least, r.pacer.held());
-                meanSpare = std::max(meanSpare, n.meanSpare);
-            }
-        check(worst <= 4 && back == 0 && least > FramePacer::kHeld && most <= FramePacer::kMostHeld,
-              "a stream that pauses 60 to 130 ms every second and catches up at once: at most " + std::to_string(worst) + " repeats or jumps in ten minutes once settled, " +
-                  std::to_string(most) + " frames held at most, " + std::to_string(meanSpare).substr(0, 4) + " behind on average");
-        Sim even;
-        check(run(even).pacer.held() == FramePacer::kHeld, "a stream without such pauses keeps the five");
-        Sim longer;
-        longer.pauseMs = 400;
-        const Run r = run(longer);
-        check(count(r, 1, 0).back == 0 && r.pacer.held() == FramePacer::kMostHeld, "pauses longer than can be covered: never a frame back, and never more than " +
-                                                                                       std::to_string(FramePacer::kMostHeld) + " held");
     }
     // Rates that differ a little: one frame in a thousand has to be shown twice, or passed over. No more.
     {

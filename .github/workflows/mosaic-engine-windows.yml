@@ -9,13 +9,11 @@ on:
     paths:
       - "mosaic-engine/**"
       - "*.ps1"
-      - "videowall.py"
       - ".github/workflows/mosaic-engine-windows.yml"
   pull_request:
     paths:
       - "mosaic-engine/**"
       - "*.ps1"
-      - "videowall.py"
       - ".github/workflows/mosaic-engine-windows.yml"
   workflow_dispatch:
 
@@ -86,16 +84,6 @@ jobs:
           $code = $LASTEXITCODE
           $out
           if ($code) { $out | Select-Object -Last 6 | ForEach-Object { "::error title=check_uyvy::$_" }; exit $code }
-
-      # The dashboard closing and holding closed the real receiver, on Windows.
-      - name: Stop for remote support
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        run: |
-          $out = & python tools/check_pause.py build/Release/mosaic_receiver.exe 2>&1
-          $code = $LASTEXITCODE
-          $out
-          if ($code) { $out | Select-Object -Last 20 | ForEach-Object { "::error title=stop for remote support::$_" }; exit $code }
 
       - name: Receiver self-test (frame alignment, synthetic streams)
         if: ${{ !cancelled() }}

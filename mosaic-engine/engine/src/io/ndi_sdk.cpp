@@ -143,7 +143,6 @@ public:
         if (held_.empty()) return nullptr;
         const uint64_t oldest = seq_ - held_.size() + 1;
         seq = pacer.pick(oldest, seq_, fps, canvasFps);
-        keep_ = std::max(keep_, static_cast<size_t>(pacer.held()));  // the most any of its canvases needs
         if (seq < oldest || seq > seq_) seq = seq_;  // not one that is held: the newest
         return held_[static_cast<size_t>(seq - oldest)];
     }
@@ -175,9 +174,8 @@ private:
                 f->v = v;
                 // The last few are kept while a canvas shows them one after another (FramePacer),
                 // just the newest otherwise. Older ones are freed, unless a canvas is copying one.
-                const bool paced = Clock::now() - pacedAt_.load() < std::chrono::seconds(2);
+                const size_t keep = Clock::now() - pacedAt_.load() < std::chrono::seconds(2) ? static_cast<size_t>(FramePacer::kHeld) : 1;
                 std::lock_guard l(m_);
-                const size_t keep = paced ? keep_ : 1;
                 held_.push_back(std::move(f));
                 ++seq_;
                 while (held_.size() > keep) held_.pop_front();
@@ -198,7 +196,6 @@ private:
     std::mutex m_;
     std::deque<std::shared_ptr<Frame>> held_;  // the newest frames, oldest first
     uint64_t seq_ = 0;                         // the number of the newest
-    size_t keep_ = FramePacer::kHeld;          // how many are held while a canvas is paced
     std::atomic<Clock::time_point> pacedAt_{Clock::time_point{}};  // when a canvas last asked for frames in order
     std::atomic<uint64_t> received_{0}, dropped_{0};
     std::atomic<double> sentFps_{0};
