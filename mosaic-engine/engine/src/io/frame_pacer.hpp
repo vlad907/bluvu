@@ -15,11 +15,7 @@
 //     frame further behind, so the same lateness doesn't catch it out again;
 //   - it has stayed two or more frames behind the newest for five seconds: one frame is passed
 //     over to catch up (a stream slightly faster than the canvas does this now and then);
-//   - the canvas stood still so long that its frame is gone: it starts again behind the newest;
-//   - the stream paused and then sent more at once than is held for it: it goes on from the oldest
-//     there is, and asks for more to be held (held(), up to kMostHeld), so that the next pause is
-//     covered. Measured at the venue: a 4K box that pauses once a second and then catches up lost
-//     its place every time with 5 held, about 250 repeats a minute.
+//   - the canvas stood still so long that its frame is gone: it starts again behind the newest.
 // A stream whose rate is no simple multiple of the canvas's (or isn't known yet) isn't paced: the
 // newest frame every time, as before.
 //
@@ -34,9 +30,8 @@ namespace mosaic {
 
 class FramePacer {
 public:
-    // Frames a receiver keeps for it: the newest and the four before, and more (held()) for a
-    // stream that has shown it needs them.
-    static constexpr int kHeld = 5, kMostHeld = 12;
+    // Frames a receiver keeps for it: the newest and the four before.
+    static constexpr int kHeld = 5;
 
     // Once for every canvas frame. `oldest`..`newest` number the frames held, in the order they
     // arrived (newest 0 = none yet); `streamFps` is the rate they arrive at and `canvasFps` the
@@ -62,12 +57,8 @@ public:
         if (!primed_ || cursor_ < static_cast<double>(oldest)) {
             // Starting, or so far behind that its frame is gone: from one frame behind the newest
             // (never back to a frame before the one on screen).
-            // Right after a wait it was the stream that paused and caught up at once: from the
-            // oldest there is, to stay as far behind as those pauses need.
-            const bool burst = primed_ && sinceLate_ <= kBurstFrames;
             if (primed_) ++lost_;
-            if (burst) held_ = std::min(held_ + 2, kMostHeld);
-            cursor_ = static_cast<double>(burst ? std::max(oldest, shown_) : std::max({oldest, newest > 1 ? newest - 1 : newest, shown_}));
+            cursor_ = static_cast<double>(std::max({oldest, newest > 1 ? newest - 1 : newest, shown_}));
             primed_ = true;
             lateRun_ = false;
             restartWindow();
@@ -78,7 +69,6 @@ public:
             // and from there on.
             if (!lateRun_) ++late_;
             lateRun_ = true;
-            sinceLate_ = 0;
             spare_ = 0;
             restartWindow();
             if (newest > shown_) {
@@ -88,7 +78,6 @@ public:
             return shown_;
         }
         lateRun_ = false;
-        if (sinceLate_ <= kBurstFrames) ++sinceLate_;
         spare_ = static_cast<int>(newest - want);
         minSpare_ = std::min(minSpare_, spare_);
         cursor_ += step_;
@@ -106,8 +95,6 @@ public:
     double step() const { return step_; }
     // Frames that had arrived beyond the one shown on the last canvas frame (the delay, in frames).
     int spare() const { return spare_; }
-    // Frames the receiver should keep for it (kHeld, more once a stream's bursts were longer).
-    int held() const { return held_; }
     // Times the wanted frame hadn't arrived, a frame was passed over to catch up, and its frame was gone.
     uint64_t late() const { return late_; }
     uint64_t hurried() const { return hurried_; }
@@ -116,7 +103,6 @@ public:
 private:
     static constexpr double kEnter = 0.05, kLeave = 0.25;
     static constexpr int kWindowSeconds = 5;
-    static constexpr int kBurstFrames = 5;  // a frame gone within this many canvas frames of a wait: a burst
 
     static double stepFor(double ratio) {
         for (int k = 1; k <= 4; ++k) {
@@ -127,14 +113,13 @@ private:
     }
     void restartWindow() {
         windowFrames_ = 0;
-        minSpare_ = kMostHeld;
+        minSpare_ = kHeld;
     }
 
     double step_ = 0, cursor_ = 0;
     bool primed_ = false, lateRun_ = false;
     uint64_t shown_ = 0;
-    int spare_ = 0, minSpare_ = kMostHeld, windowFrames_ = 0;
-    int held_ = kHeld, sinceLate_ = kBurstFrames + 1;
+    int spare_ = 0, minSpare_ = kHeld, windowFrames_ = 0;
     uint64_t late_ = 0, hurried_ = 0, lost_ = 0;
 };
 
