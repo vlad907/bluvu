@@ -796,29 +796,6 @@ with tempfile.TemporaryDirectory() as tmp:
         except urllib.error.HTTPError as ex:
             refused = ex.code == 400
         check(refused, "identify is refused for a PC that plays with Studio Monitor")
-        # Stopped for remote support: the PC keeps its player closed for a while.
-        def pause_code(path, body):
-            try:
-                call("POST", path, body)
-                return 200
-            except urllib.error.HTTPError as ex:
-                return ex.code
-        check(r["endpoint"]["pausedSeconds"] == 0, "a PC plays unless it's stopped for remote support")
-        check(pause_code("/api/endpoints/quad-pc/pause", {"on": True}) == 409, "a PC whose dashboard is too old to stop its player is refused")
-        checkin = lambda paused=False: call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": [], "canPause": True, "paused": paused})
-        checkin()
-        ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": True})
-        check(1790 < ep["pausedSecondsLeft"] <= 1800 and not ep["playerStopped"], f"it is stopped for 30 minutes ({ep['pausedSecondsLeft']} s left), not confirmed yet")
-        check(1780 < checkin(True)["endpoint"]["pausedSeconds"] <= 1800, "the check-in tells the PC for how long")
-        ep = next(e for e in json.loads(get("/api/endpoints")[1])["endpoints"] if e["id"] == "quad-pc")
-        check(ep["playerStopped"] is True, "and the editor is told once its player is closed")
-        control = {x["id"]: x["paused"] for x in call("GET", "/api/control")["endpoints"]}
-        check(control["quad-pc"] is True and control["wall-pc"] is False, "the control summary says which PC is stopped")
-        ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": True, "minutes": 9999})
-        check(ep["pausedSecondsLeft"] <= 4 * 3600, "never for more than 4 hours")
-        ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": False})
-        check(ep["pausedSecondsLeft"] == 0 and checkin()["endpoint"]["pausedSeconds"] == 0, "and started again when asked")
-        check(pause_code("/api/endpoints/nobody/pause", {"on": True}) == 404, "a PC that isn't set up can't be stopped")
         call("PUT", "/api/endpoints/quad-pc", {"player": "studio_monitor"})
         r = call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": []})
         check("Mosaic Receiver" in (r["displays"][0].get("error") or ""), "Studio Monitor can't show part of a stream, and says so")

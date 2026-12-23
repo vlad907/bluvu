@@ -320,9 +320,6 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
   version: string;
   screens: Screen[];
   identifySecondsLeft?: number; // its screens show their numbers for this much longer (0 = off)
-  pausedSecondsLeft?: number; // stopped for remote support for this much longer (0 = not stopped)
-  playerStopped?: boolean; // the PC says its player is closed for that
-  canPause?: boolean; // its dashboard is new enough to be stopped from here
   receiverVersion?: string; // the receiver this PC installed (from the engine)
   receiverUpdate?: string;  // why it couldn't update or switch, if so
   appVersion?: string; // the dashboard's version (git commit)
@@ -687,7 +684,6 @@ export const api = {
   putEndpoint: (id: string, e: Partial<Endpoint>) => call<EndpointView>("PUT", `/api/endpoints/${id}`, e),
   deleteEndpoint: (id: string) => call("DELETE", `/api/endpoints/${id}`),
   identifyEndpoint: (id: string, on: boolean) => call<EndpointView>("POST", `/api/endpoints/${id}/identify`, { on }),
-  pauseEndpoint: (id: string, on: boolean, minutes = 30) => call<EndpointView>("POST", `/api/endpoints/${id}/pause`, { on, minutes }),
   blankEndpointDisplay: (id: string, display: number, on: boolean) => call<EndpointView>("POST", `/api/endpoints/${id}/displays/${display}/blank`, { on }),
   saveScene: (name: string) => call<Scene>("POST", "/api/scenes", { name }),
   recallScene: (id: string, transitionMs: number) => call("POST", `/api/scenes/${id}/recall`, { transitionMs }),

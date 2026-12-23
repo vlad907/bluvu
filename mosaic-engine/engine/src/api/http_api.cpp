@@ -451,33 +451,6 @@ struct HttpApi::Impl {
         return it == identifyUntil.end() ? 0.0 : std::max(0.0, it->second - nowSeconds());
     }
 
-    // Paused for remote support: until when (nowSeconds) each PC keeps its player closed, by
-    // hostKey. Saved (data/paused.json), so restarting the engine doesn't put the player back over
-    // the desktop someone is working on. It ends by itself, so a wall is never left dark for good.
-    std::map<std::string, double> pausedUntil;
-    double pausedLeft(const std::string& host) {
-        std::lock_guard lock(checkinMutex);
-        auto it = pausedUntil.find(hostKey(host));
-        return it == pausedUntil.end() ? 0.0 : std::max(0.0, it->second - nowSeconds());
-    }
-    std::filesystem::path pausedFile() const { return canvases.mediaDir().parent_path() / "paused.json"; }
-    void loadPaused() {
-        std::ifstream f(pausedFile());
-        json j = json::parse(f, nullptr, false);
-        if (!j.is_object()) return;
-        for (auto& [host, until] : j.items())
-            if (until.is_number() && until.get<double>() > nowSeconds()) pausedUntil[host] = until.get<double>();
-    }
-    // With checkinMutex held.
-    void savePaused() {
-        json j = json::object();
-        for (auto& [host, until] : pausedUntil)
-            if (until > nowSeconds()) j[host] = until;
-        std::error_code ec;
-        std::filesystem::create_directories(pausedFile().parent_path(), ec);
-        std::ofstream(pausedFile()) << j.dump(2);
-    }
-
     // Full NDI name of one of our outputs, as receivers see it on the network.
     std::string fullStreamName(const std::string& ndiName, const std::vector<std::string>& discovered) const {
         std::string suffix = " (" + ndiName + ")";
@@ -622,9 +595,6 @@ struct HttpApi::Impl {
         double ago = last.contains("time") ? nowSeconds() - last.value("time", 0.0) : -1;
         j["online"] = ago >= 0 && ago < kEndpointOnlineSeconds;
         j["identifySecondsLeft"] = std::round(identifyLeft(e.host));
-        j["pausedSecondsLeft"] = std::ceil(pausedLeft(e.host));
-        j["playerStopped"] = last.value("paused", false);  // the PC says its player is closed for the pause
-        j["canPause"] = last.value("canPause", false);     // false: its dashboard is older than this
         j["lastSeenSecondsAgo"] = ago < 0 ? json(nullptr) : json(std::round(ago));
         j["address"] = last.value("address", "");
         j["dashboardPort"] = last.value("dashboardPort", 8080);  // the editor links to the PC's own dashboard
@@ -1603,32 +1573,6 @@ struct HttpApi::Impl {
                 }
             sendError(res, 404, "no such endpoint");
         }));
-        // Pause for remote support: {on: true, minutes: 30} closes the player on the PC and keeps it
-        // closed, so its desktop can be worked on; its dashboard keeps checking in, and {on: false}
-        // starts the player again. It ends by itself after `minutes` (1-240, 30 by default).
-        s.Post(R"(/api/endpoints/([A-Za-z0-9_\-]+)/pause)", guard([this](const httplib::Request& req, httplib::Response& res) {
-            std::string id = req.matches[1];
-            json body = parseBody(req);
-            bool on = body.value("on", true);
-            double minutes = std::clamp(body.value("minutes", 30.0), 1.0, 240.0);
-            auto l = store.active();
-            for (auto& e : l->endpoints)
-                if (e.id == id) {
-                    std::string name = e.name.empty() ? e.host : e.name;
-                    {
-                        std::lock_guard lock(checkinMutex);
-                        auto it = checkins.find(hostKey(e.host));
-                        if (on && (it == checkins.end() || !it->second.value("canPause", false)))
-                            return sendError(res, 409, name + (it == checkins.end() ? " hasn't checked in since the engine started, so it can't be stopped from here" : " can't be stopped from here yet: update that PC first"));
-                        if (on) pausedUntil[hostKey(e.host)] = nowSeconds() + 60.0 * minutes;
-                        else pausedUntil.erase(hostKey(e.host));
-                        savePaused();
-                    }
-                    history.event("receiver", name, on ? name + " stopped for remote support, for " + std::to_string(static_cast<int>(std::round(minutes))) + " min at most" : name + " started again after remote support", nowSeconds());
-                    return sendJson(res, endpointView(*l, e, eng().discoveredNdiSources()));
-                }
-            sendError(res, 404, "no such endpoint");
-        }));
         // Blank: {on: true} switches a PC's screens off (they show black; the PC, its other screens
         // and the streams carry on), {on: false} back on. With "display": N (1 = its first screen)
         // only that screen; without it, all of them. For a monitor that can't be powered down by
@@ -1692,7 +1636,7 @@ struct HttpApi::Impl {
             for (auto& l : running)
                 for (auto& e : l->endpoints)
                     if (hostKey(e.host) == hostKey(host))
-                        return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}, {"pausedSeconds", pausedLeft(e.host)}}},
+                        return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}}},
                                               {"layout", l->id},
                                               {"engineHost", machine},
                                               {"receiverPackage", receiverPackage()},
@@ -1918,7 +1862,6 @@ struct HttpApi::Impl {
                 }
                 ep["screens"] = screens;
                 ep["displaysBlank"] = blanked;
-                ep["paused"] = v["pausedSecondsLeft"].get<double>() > 0;  // stopped for remote support
                 ep["blank"] = !e.displays.empty() && blanked == static_cast<int>(e.displays.size());
                 if (v.contains("receiver")) {
                     ep["syncSpreadFrames"] = v["receiver"]["spreadMax10s"];
@@ -2349,7 +2292,6 @@ HttpApi::HttpApi(Canvases& canvases, LayoutStore& store, std::filesystem::path u
     impl_->binDir = std::move(binDir);
     impl_->appDir = findAppDir(impl_->binDir.empty() ? std::filesystem::current_path() : impl_->binDir);
     impl_->loadUpdateRequest();
-    impl_->loadPaused();
     impl_->server.new_task_queue = [] { return new httplib::ThreadPool(24); };
     impl_->routes();
     if (std::filesystem::is_directory(uiDir)) impl_->server.set_mount_point("/", uiDir.string());
