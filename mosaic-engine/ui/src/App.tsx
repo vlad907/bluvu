@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DialogHost, dialog, toast } from "./Dialogs";
 import { api, LockedError, withCanvas, type EndpointsInfo, type Layout, type Metrics, type Output, type Rect, type Screen, type Source } from "./api";
 import { BezelPanel } from "./Bezel";
@@ -85,6 +85,25 @@ export function App() {
   );
   // A refused change opens the PIN prompt instead of an error banner.
   const onError = useCallback((e: unknown) => (e instanceof LockedError ? undefined : toast(e instanceof Error ? e.message : String(e), "error")), []);
+  // Another section, or another thing selected, starts at the top of its panel.
+  const sideRef = useRef<HTMLElement>(null);
+  const rightRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (sideRef.current) sideRef.current.scrollTop = 0;
+  }, [section]);
+  useLayoutEffect(() => {
+    if (rightRef.current) rightRef.current.scrollTop = 0;
+  }, [section, selectedId, sourceId, endpointId, wallEdit?.id]);
+  // Scrolling a panel with the pointer over the number being edited would change the number: let go of it instead.
+  useEffect(() => {
+    const wheel = () => {
+      const el = document.activeElement;
+      if (el instanceof HTMLInputElement && el.type === "number") el.blur();
+    };
+    window.addEventListener("wheel", wheel, { passive: true, capture: true });
+    return () => window.removeEventListener("wheel", wheel, { capture: true });
+  }, []);
+  const [zoomBar, setZoomBar] = useState<HTMLElement | null>(null); // the toolbar slot for the zoom buttons
   const [unlock, setUnlock] = useState(false);
   useEffect(() => {
     const open = () => setUnlock(true);
@@ -435,7 +454,7 @@ export function App() {
     const hints: Record<Section, [string, string]> = {
       screens: ["Nothing selected", "Click a display on the canvas or in the list to edit it, or a group's name to set up its displays and content."],
       inputs: ["Nothing selected", "Click a layer on the canvas or in the list to place it, crop it or change its opacity."],
-      presets: ["Presets", "Click ▶ to show a preset on its group, or open a group to save new ones. The strip under the canvas does the same in one click."],
+      presets: ["Presets", "Click the play button to show a preset on its group, or open a group to save new ones. The strip under the canvas does the same in one click."],
       endpoints: ["Endpoints", "Click a receiving PC to choose which output goes on each of its screens."],
       monitor: ["Monitor", "Live numbers from the engine. Amber means an output is falling behind or dropping frames."],
       settings: ["Settings", "Pick a page at the top of the left panel: canvas, layout files, media, audio, access or updates."],
@@ -465,7 +484,8 @@ export function App() {
         return (
           <OutputList
             layout={layout}
-            selectedId={selectedId}
+            selectedId={wallEdit ? null : selectedId}
+            selectedWall={wallEdit?.id}
             onSelect={selectOutput}
             onAdd={addOutput}
             onWall={(id) => (setEndpointId(null), setWallEdit({ id }))}
@@ -484,20 +504,20 @@ export function App() {
               {layout.walls.length === 0 && <small className="muted">Make a wall group first (Screens → + Group).</small>}
               {layout.walls.map((w) => (
                 <div key={w.id}>
-                  <div className="group-head" onClick={() => (setEndpointId(null), setWallEdit({ id: w.id }))} title="Open this group's content">
+                  <div className={`group-head${wallEdit?.id === w.id ? " selected" : ""}`} onClick={() => (setEndpointId(null), setWallEdit({ id: w.id }))} title="Open this group's content">
                     <span className="grow">
-                      <b>{w.name}</b> · {w.presets.length} preset(s)
+                      <b>{w.name}</b> {w.presets.length} preset{w.presets.length === 1 ? "" : "s"}
                     </span>
-                    <span>✎</span>
+                    <Icon name="edit" size={14} />
                   </div>
                   {w.presets.map((p) => (
-                    <div key={p.id} className={`list-item grouped${p.id === w.activePreset ? " selected" : ""}`}>
+                    <div key={p.id} className={`list-item${p.id === w.activePreset ? " selected" : ""}`}>
                       <div className="list-text">
                         <div>{p.name}</div>
                         <small>{p.sources.map((x) => x.name).join(", ") || "empty"}</small>
                       </div>
-                      <button title="Show" onClick={() => api.recallGroupPreset(w.id, p.id, 500).then(reload).catch(onError)}>
-                        ▶
+                      <button className="icon-btn" title="Show" onClick={() => api.recallGroupPreset(w.id, p.id, 500).then(reload).catch(onError)}>
+                        <Icon name="play" size={14} />
                       </button>
                     </div>
                   ))}
@@ -548,8 +568,15 @@ export function App() {
     if (id !== "screens" && id !== "presets") setWallEdit(null);
   };
 
+  const canvasHint =
+    mode === "outputs"
+      ? multi.length > 1
+        ? `${multi.length} displays selected · drag one to move them all · Esc to deselect`
+        : "Drag a frame to choose what it shows · Shift-click selects several · [ ] tilts · arrows nudge"
+      : "Drag a layer to place it · arrow keys nudge";
+
   const engineStatus = metrics && (
-    <button className={`engine-pill${metrics.engine.renderFps < metrics.engine.targetFps * 0.97 ? " warn" : ""}`} onClick={() => openSection("monitor")} title="Engine status">
+    <button className={`engine-pill ${metrics.engine.renderFps < metrics.engine.targetFps * 0.97 ? "warn" : "good"}`} onClick={() => openSection("monitor")} title="Engine status">
       <span className="dot on" />
       {metrics.engine.renderFps.toFixed(0)} fps
     </button>
@@ -561,52 +588,48 @@ export function App() {
       <nav className="rail">
         {SECTIONS.map(([id, label, title]) => (
           <button key={id} className={section === id ? "on" : ""} onClick={() => openSection(id)} title={title}>
-            <Icon name={id} size={20} />
+            <Icon name={id} size={18} />
             <span>{label}</span>
           </button>
         ))}
       </nav>
-      <aside className="sidebar">{panel}</aside>
+      <aside className="sidebar" ref={sideRef}>{panel}</aside>
       <main className="main">
         {section === "monitor" ? (
           <MonitorView metrics={metrics} />
         ) : (
           <>
             <div className="canvas-bar">
-              <span className="canvas-title">
-                {mode === "outputs" ? "Screens" : "Inputs"} <small>{layout.canvas.width} × {layout.canvas.height}</small>
-              </span>
-              <span className="muted canvas-hint">
-                {mode === "outputs"
-                  ? multi.length > 1
-                    ? `${multi.length} displays selected · drag one to move them all · Esc to deselect`
-                    : "Drag a frame to choose what a display shows · Shift-click or Shift-drag selects several · [ ] tilts"
-                  : "Drag a layer to place it · arrow keys nudge"}
-              </span>
-              <span className="spacer" />
               <button className="icon-toggle" disabled={!undoStack.current.length} onClick={undo} title="Undo (Ctrl+Z)">
-                ↶ Undo
+                <Icon name="undo" size={15} /> <span>Undo</span>
               </button>
               <button className="icon-toggle" disabled={!redoStack.current.length} onClick={redo} title="Redo (Ctrl+Shift+Z)">
-                ↷ Redo
+                <Icon name="redo" size={15} /> <span>Redo</span>
               </button>
-              <button className={`icon-toggle${smartSnap ? " on" : ""}`} onClick={() => toggleSmartSnap(!smartSnap)} title="Snap to other frames' edges and centres (hold Alt to drag freely)">
-                <Icon name="magnet" size={16} /> Snap
+              <span className="divider" />
+              <button className={`icon-toggle${smartSnap ? " on" : ""}`} aria-pressed={smartSnap} onClick={() => toggleSmartSnap(!smartSnap)} title="Snap to other frames' edges and centres (hold Alt to drag freely)">
+                <Icon name="magnet" size={15} /> <span>Snap</span>
               </button>
-              <label className="tb-field compact" title="Grid step">
-                <Icon name="grid" size={16} />
+              <label className="pick" title="Grid step">
+                <span>Grid</span>
                 <select value={snap} onChange={(e) => setSnap(+e.target.value)}>
                   {[1, 10, 60, 120, 240].map((g) => (
                     <option key={g} value={g}>
-                      {g === 1 ? "No grid" : `${g} px`}
+                      {g === 1 ? "Off" : `${g} px`}
                     </option>
                   ))}
                 </select>
               </label>
+              <span className="muted canvas-hint" title={canvasHint}>
+                {canvasHint}
+              </span>
+              {/* The canvas puts its zoom buttons here. */}
+              <div className="zoom-bar" ref={setZoomBar} />
             </div>
             <CanvasEditor
               layout={layout}
               mode={mode}
+              zoomBar={zoomBar}
               selectedId={mode === "outputs" ? selectedId : sourceId}
               snap={snap}
               smart={smartSnap}
@@ -622,7 +645,7 @@ export function App() {
           </>
         )}
       </main>
-      <aside className="right">{right}</aside>
+      <aside className="right" ref={rightRef}>{right}</aside>
       <StatusBar metrics={metrics} onOpen={() => openSection("monitor")} />
       {unlock && <UnlockDialog onClose={() => (setUnlock(false), reload())} />}
       <DialogHost />

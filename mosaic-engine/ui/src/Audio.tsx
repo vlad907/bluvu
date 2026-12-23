@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type AudioInfo, type AudioOutput, type Layout } from "./api";
+import { Icon } from "./Icons";
 import { TextField } from "./Inspector";
 
 // A level meter: two bars (left, right), -60..0 dBFS, red near the top.
@@ -90,7 +91,7 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
             ])
           }
         >
-          + Output
+          <Icon name="plus" size={13} /> Output
         </button>
       </div>
       <small className="muted">
@@ -135,8 +136,8 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
                 <input type="checkbox" checked={o.enabled} onChange={(e) => patch(o.id, { enabled: e.target.checked })} />
                 On
               </label>
-              <button className="ghost" title="Remove this output" onClick={() => save(outputs.filter((x) => x.id !== o.id))}>
-                ✕
+              <button className="icon-btn" title="Remove this output" onClick={() => save(outputs.filter((x) => x.id !== o.id))}>
+                <Icon name="trash" size={14} />
               </button>
             </div>
             <label className="field wide">
@@ -164,9 +165,8 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
                 )}
               </select>
             </label>
-            <div className="audio-row">
               <label className="field wide">
-                <span>Sound device</span>
+                <span>Device</span>
                 <select
                   value={o.device}
                   onChange={(e) => patch(o.id, { device: e.target.value, deviceName: info?.devices.find((d) => d.id === e.target.value)?.name ?? "", channelPair: 0 })}
@@ -182,7 +182,7 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
                 </select>
               </label>
               {(
-                <label className="field" title="Stereo on a pair of the device's outputs, or left and right mixed onto one output alone (a mono feed per connector, for a DSP's inputs).">
+                <label className="field wide" title="Stereo on a pair of the device's outputs, or left and right mixed onto one output alone (a mono feed per connector, for a DSP's inputs).">
                   <span>Outputs</span>
                   <select
                     value={o.monoChannel ? `m${o.monoChannel}` : `p${o.channelPair}`}
@@ -203,14 +203,12 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
                   </select>
                 </label>
               )}
-            </div>
             <div className="audio-row">
               <label className="field wide">
-                <span>
-                  Volume {o.mute ? "(muted)" : `${o.volumeDb > 0 ? "+" : ""}${o.volumeDb} dB`}
-                </span>
+                <span title="Volume">{o.mute ? "Muted" : `${o.volumeDb > 0 ? "+" : ""}${o.volumeDb} dB`}</span>
                 <input
                   type="range"
+                  aria-label="Volume"
                   min={-60}
                   max={12}
                   step={1}
@@ -226,7 +224,7 @@ export function AudioSection({ layout, onChanged, onError }: { layout: Layout; o
               </label>
             </div>
             <div className="audio-row">
-              <label className="toggle" title="Delay it as much as the wall's picture, plus the trim">
+              <label className="toggle grow" title="Delay it as much as the wall's picture, plus the trim">
                 <input type="checkbox" checked={o.matchWall} onChange={(e) => patch(o.id, { matchWall: e.target.checked, delayMs: e.target.checked ? 0 : Math.round(st?.delayMs ?? info?.wallDelayMs ?? 0) })} />
                 Match the wall
               </label>
