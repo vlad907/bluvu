@@ -14,6 +14,8 @@ function ago(s: number | null) {
   return `${Math.round(s / 3600)} h ago`;
 }
 
+const minutesLeft = (e: EndpointView) => Math.ceil((e.pausedSecondsLeft ?? 0) / 60);
+
 // Sidebar list: endpoints with their health, and PCs that checked in but aren't set up yet.
 // What held a freeze up, in plain words (the receiver's log has the details).
 const freezeCause: Record<string, string> = {
@@ -60,14 +62,15 @@ export function EndpointList({
       )}
       {info?.endpoints.map((e) => {
         const ok = e.displays.filter((d) => d.ok).length;
-        const state = !e.online ? "off" : ok === e.displays.length ? "on" : "warn";
+        const paused = minutesLeft(e);
+        const state = !e.online ? "off" : paused ? "warn" : ok === e.displays.length ? "on" : "warn";
         return (
           <div key={e.id} className={`list-item${e.id === selectedId ? " selected" : ""}`} onClick={() => onSelect(e.id)}>
             <span className={`dot ${state}`} />
             <div className="list-text">
               <div>{e.name}</div>
               <small>
-                {e.online ? `${ok}/${e.displays.length} display(s) playing` : `offline · seen ${ago(e.lastSeenSecondsAgo)}`}
+                {paused ? `stopped for remote support · ${paused} min left` : e.online ? `${ok}/${e.displays.length} display(s) playing` : `offline · seen ${ago(e.lastSeenSecondsAgo)}`}
               </small>
             </div>
           </div>
@@ -120,6 +123,9 @@ export function EndpointPanel({
   onClose: () => void;
 }) {
   const [groupPick, setGroupPick] = useState("");
+  const [pauseFor, setPauseFor] = useState(30);
+  const paused = minutesLeft(endpoint);
+  const pause = (on: boolean, minutes?: number) => api.pauseEndpoint(endpoint.id, on, minutes).then(onChanged).catch(onError);
   const slots: EndpointDisplay[] = endpoint.displays.map(({ screen, output, part, blank }) => ({ screen, output, ...(part ? { part } : {}), ...(blank ? { blank: true } : {}) }));
   // Ways to cut one stream across several screens: [label, cols, rows].
   const GRIDS: [string, number, number][] = [
@@ -189,6 +195,55 @@ export function EndpointPanel({
           ? `Online · ${endpoint.address} · checked in ${ago(endpoint.lastSeenSecondsAgo)} · ${endpoint.screens.length} screen(s)`
           : `Offline · last seen ${ago(endpoint.lastSeenSecondsAgo)}. Its dashboard needs this PC as Engine PC.`}
       </small>
+
+      <div className="group">
+        <h3>Remote support</h3>
+        {paused > 0 ? (
+          <>
+            <small className={`wide-note ${endpoint.playerStopped && endpoint.online ? "" : "warn"}`}>
+              {!endpoint.online
+                ? `Stopped for ${paused} more min. The PC is offline just now; it stays stopped if it's restarting.`
+                : endpoint.playerStopped
+                  ? `Stopped. Nothing from Mosaic covers its screens or starts by itself, so you can work on it. Starts again by itself in ${paused} min.`
+                  : "Stopping… wait for this to say Stopped before working on the PC."}
+            </small>
+            <div className="row buttons">
+              <button className="primary" onClick={() => pause(false)}>
+                Start again now
+              </button>
+              <button disabled={paused >= 240} onClick={() => pause(true, Math.min(240, paused + 30))}>
+                + 30 min
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="row buttons">
+              <button
+                disabled={!endpoint.online || !endpoint.canPause}
+                title="Closes the player on this PC and keeps it closed, so you can work on its desktop. The PC keeps listening for Start again."
+                onClick={async () =>
+                  (await dialog.confirm(`Stop ${endpoint.name}?`, {
+                    message: `Its ${endpoint.displays.length} display(s) stop showing the wall and show the PC's own desktop until you start it again, or for ${pauseFor} minutes at most. Other PCs carry on.`,
+                    okLabel: "Stop",
+                    danger: true,
+                  })) && pause(true, pauseFor)
+                }
+              >
+                Stop for remote support
+              </button>
+              <select value={pauseFor} title="It starts again by itself after this long" onChange={(e) => setPauseFor(+e.target.value)}>
+                <option value={15}>15 min</option>
+                <option value={30}>30 min</option>
+                <option value={60}>1 hour</option>
+                <option value={120}>2 hours</option>
+                <option value={240}>4 hours</option>
+              </select>
+            </div>
+            {endpoint.online && !endpoint.canPause && <small className="wide-note muted">This PC needs updating before it can be stopped from here.</small>}
+          </>
+        )}
+      </div>
 
       <div className="group">
         <TextField label="Name" value={endpoint.name} onCommit={(name) => api.putEndpoint(endpoint.id, { name }).then(onChanged).catch(onError)} />
@@ -386,7 +441,7 @@ export function EndpointPanel({
             </label>
           </div>
         )}
-        {endpoint.player === "mosaic" && !endpoint.receiver && endpoint.online && !endpoint.receiverUpdate && (
+        {endpoint.player === "mosaic" && !paused && !endpoint.receiver && endpoint.online && !endpoint.receiverUpdate && (
           <small className="wide-note muted">Starting the Mosaic Receiver on the PC…</small>
         )}
         {endpoint.receiverUpdate ? (
@@ -410,6 +465,8 @@ export function EndpointPanel({
             ? d.error
             : !endpoint.online
               ? "PC offline"
+              : paused
+                ? "stopped for remote support"
               : d.ok
                 ? "playing"
                 : d.reachable === false

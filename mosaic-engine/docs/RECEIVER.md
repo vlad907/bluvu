@@ -90,6 +90,18 @@ and each endpoint chooses its player, so a PC can switch back at any time.
    showing numbers. Over the API: `POST /api/endpoints/<id>/identify` with `{"on": true}` (optional
    `"minutes"`, 1 to 60) or `{"on": false}`. The PC picks it up at its next check-in (within 5 seconds).
    Mosaic Receiver only.
+   **Stop for remote support** (endpoint panel, at the top): closes the player on that PC and keeps it closed,
+   so someone working on it remotely gets a desktop that nothing covers. The receiver otherwise puts itself
+   back on top every second, and the dashboard restarts it within seconds of being closed.
+   - The PC's dashboard keeps running and checks in every 5 seconds; that is how it hears *Start again now*.
+     Wait for the panel to say **Stopped**: the PC has then confirmed that the player is closed.
+   - It starts again by itself after the time picked (30 minutes by default, 4 hours at most), so a forgotten
+     stop doesn't leave screens on the desktop.
+   - It holds through a restart of the PC, of its dashboard or of the engine. With the engine away, the PC
+     starts again by itself at the end of the time.
+   - Works with both players. The engine itself and the other PCs carry on.
+   - Over the API: `POST /api/endpoints/<id>/pause` with `{"on": true}` (optional `"minutes"`, 1 to 240) or
+     `{"on": false}`. The PC needs this version of the dashboard; an older one gets a 409.
 5. **Switch back** by choosing *NDI Studio Monitor*: the receiver stops and the Studio Monitors return.
 
 Checks without hardware:
