@@ -29,6 +29,9 @@ struct DisplayConfig {
     // The part of the stream's picture this display shows, as fractions of it (x, y, w, h; all of
     // it by default): several monitors showing cells of one stream (a 2 x 2 from a single stream).
     double cropX = 0, cropY = 0, cropW = 1, cropH = 1;
+    // Refreshes this display is held back, set by hand (-1 = as measured, see `compensate`). For a
+    // display whose timing Windows doesn't report: nothing can be measured there.
+    int hold = -1;
     nlohmann::json synthetic;     // options for a synthetic stream
     // With stream "identify": the display shows which screen it is instead of a stream:
     // {big: "3", lines: ["RCV02", ...], colour: 0xAARRGGBB} (see identify_input.hpp).
@@ -134,6 +137,9 @@ private:
         std::deque<double> offsets;  // ms behind the earliest display, per frame (recent), as seen
         std::deque<double> lag;      // the same without our hold-back: how late Windows shows this display
         int hold = 0;                // refreshes this display is held back (compensation)
+        int manualHold = -1;         // the hold-back set by hand for this display (-1 = as measured)
+        uint64_t untimed = 0;        // presents made since Windows last said when one reached the screen
+        bool untimedLogged = false;
         int want = 0, wantCount = 0;  // a different hold-back measured, and for how many seconds in a row
     };
     std::vector<WindowTrack> windows_;

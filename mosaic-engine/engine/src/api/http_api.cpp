@@ -524,6 +524,7 @@ struct HttpApi::Impl {
             } else {
                 j["error"] = d.output.empty() ? "no output assigned" : "no such output '" + d.output + "'";
             }
+            if (d.hold >= 0) j["hold"] = d.hold;
             if (d.blank) {
                 // Switched off: the receiver shows black there instead of the stream.
                 j["blank"] = true;
@@ -678,6 +679,7 @@ struct HttpApi::Impl {
                     d["missedRefreshes"] = r.value("missedRefreshes", 0);
                     d["windowsLateMs"] = r.value("windowsLateMs", 0.0);
                     d["heldRefreshes"] = r.value("heldRefreshes", 0);
+                    if (r.contains("timed")) d["timed"] = r["timed"];  // absent: a receiver older than this
                 }
             d["ok"] = j["online"].get<bool>() && d.value("reachable", false) && d.contains("stream") &&
                       d.value("playing", "") == d.value("stream", "");

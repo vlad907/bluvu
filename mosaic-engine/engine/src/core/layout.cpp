@@ -272,12 +272,14 @@ void to_json(json& j, const EndpointDisplay& d) {
         if (d.partGapY) j["part"]["gapY"] = d.partGapY;
     }
     if (d.blank) j["blank"] = true;
+    if (d.hold >= 0) j["hold"] = d.hold;
 }
 
 void from_json(const json& j, EndpointDisplay& d) {
     d.screen = j.value("screen", d.screen);
     d.output = j.value("output", d.output);
     d.blank = j.value("blank", false);
+    d.hold = j.contains("hold") && j.at("hold").is_number_integer() ? std::clamp(j.at("hold").get<int>(), -1, 2) : -1;
     d.partCols = d.partRows = 1;
     d.part = 0;
     d.partGapX = d.partGapY = 0;

@@ -1278,6 +1278,8 @@ def receiver_displays(displays):
                 "window": rect, "screen": screen["device"] if screen else ""}
         if d.get("crop"):  # this screen shows part of the stream (a 2 x 2 from one stream)
             slot["crop"] = d["crop"]
+        if isinstance(d.get("hold"), int):  # held back this many refreshes, set by hand in the editor
+            slot["hold"] = d["hold"]
         out.append(slot)
     return out
 

@@ -113,6 +113,52 @@ int selfTest(double seconds) {
                       de[3].value("heldRefreshes", -1) == 1 && se.value("screenSpreadNowMs", 99.0) < 8,
                   "and the displays are held back to match, all showing each frame together");
         }
+        // The same wall when Windows never says when the top two displays show a picture (the venue
+        // again, December 2026): nothing can be measured, so nothing is held back, and the status
+        // must say so instead of giving zeros as if all were in step. A hold-back set by hand on the
+        // bottom two then applies at once, without making the windows again, and goes when unset.
+        {
+            Receiver rxu([](std::string&) { return createHeadlessPresenter(60.0, {-1, -1, 0, 0}); });
+            json cfgu = cfg2;
+            ReceiverConfig cu;
+            from_json(cfgu, cu);
+            rxu.setConfig(cu);
+            std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 7.0)));
+            json su = rxu.status();
+            auto held = [](const json& s, int i) { return s["displays"][static_cast<size_t>(i)].value("heldRefreshes", -1); };
+            auto timed = [](const json& s, int i) { return s["displays"][static_cast<size_t>(i)].value("timed", true); };
+            check(!timed(su, 0) && !timed(su, 1) && timed(su, 2) && timed(su, 3), "displays Windows gives no timing for are said to be unmeasured");
+            check(held(su, 2) == 0 && held(su, 3) == 0, "nothing is held back on a guess");
+            cfgu["displays"][2]["hold"] = cfgu["displays"][3]["hold"] = 1;
+            from_json(cfgu, cu);
+            rxu.setConfig(cu);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+            json sm = rxu.status();
+            std::cout << "held back by hand: " << held(sm, 0) << " " << held(sm, 1) << " " << held(sm, 2) << " " << held(sm, 3) << ", windows made "
+                      << sm.value("windowRebuilds", -1) << " time(s)\n";
+            check(held(sm, 0) == 0 && held(sm, 1) == 0 && held(sm, 2) == 1 && held(sm, 3) == 1 && sm.value("windowRebuilds", 0) == 1 &&
+                      sm["displays"][2].value("fps", 0.0) > 25,
+                  "a hold-back set by hand applies without making the windows again, and the pictures keep moving");
+            cfgu["displays"][2].erase("hold");
+            cfgu["displays"][3].erase("hold");
+            from_json(cfgu, cu);
+            rxu.setConfig(cu);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+            json sn = rxu.status();
+            check(held(sn, 2) == 0 && held(sn, 3) == 0, "and unset it goes");
+        }
+        // By hand wins over what is measured: the bottom two are never held back here.
+        {
+            Receiver rxh([](std::string&) { return createHeadlessPresenter(60.0, {1, 1, 0, 0}); });
+            json cfgh = cfg2;
+            cfgh["displays"][2]["hold"] = cfgh["displays"][3]["hold"] = 0;
+            ReceiverConfig ch;
+            from_json(cfgh, ch);
+            rxh.setConfig(ch);
+            std::this_thread::sleep_for(std::chrono::duration<double>(std::max(seconds, 7.0)));
+            json sh = rxh.status();
+            check(sh["displays"][2].value("heldRefreshes", -1) == 0 && sh["displays"][3].value("heldRefreshes", -1) == 0, "a display set by hand to no hold-back gets none");
+        }
         // Other streams on the same screens (another layout, a preset): the windows stay, and so
         // does the hold-back, so the displays are in step from the first frame instead of after
         // the several seconds it takes to measure again.

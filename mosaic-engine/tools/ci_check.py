@@ -704,6 +704,15 @@ with tempfile.TemporaryDirectory() as tmp:
         check(was is True and off is False and saved is False and held() is True,
               f"a PC's hold-back of its sooner screens can be switched off and on again ({was}, {off}, saved {saved}, {held()})")
         check(plain() is False, "and turning it back on")
+        slots = [{k: d[k] for k in ("screen", "output")}
+                 for e in call("GET", "/api/layout")["endpoints"] if e["id"] == "wall-pc" for d in e["displays"]]
+        holds = lambda: [d.get("hold") for d in call("POST", "/api/endpoints/checkin", {"host": "wall-pc", "screens": [], "panels": []})["displays"]]
+        before = holds()
+        call("PUT", "/api/endpoints/wall-pc", {"displays": [slots[0], dict(slots[1], hold=1)]})
+        by_hand = holds()
+        call("PUT", "/api/endpoints/wall-pc", {"displays": slots})
+        check(before == [None, None] and by_hand == [None, 1] and holds() == [None, None],
+              f"a screen's hold-back set by hand reaches its PC and can be unset ({before}, {by_hand}, {holds()})")
         mode = lambda: call("POST", "/api/endpoints/checkin", {"host": "wall-pc", "screens": [], "panels": []})["endpoint"].get("ndiReceive")
         check(mode() == "", "a receiver takes its streams as its PC is set unless told otherwise")
         call("PUT", "/api/endpoints/wall-pc", {"ndiReceive": "rudp"})

@@ -267,6 +267,7 @@ export interface EndpointDisplay {
   // that much of the picture is left out between the cells.
   part?: { cols: number; rows: number; index: number; gapX?: number; gapY?: number };
   blank?: boolean; // switched off: the screen shows black; the PC and its other screens carry on. Mosaic Receiver only.
+  hold?: number; // refreshes this screen is held back, set by hand (0..2; absent = as the receiver measures). Mosaic Receiver only.
 }
 
 export interface Endpoint {
@@ -356,6 +357,7 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
     offsetMaxMs?: number;
     missedRefreshes?: number; // refreshes that repeated a picture because the receiver fell behind
     windowsLateMs?: number; // how much later Windows itself shows this display than the soonest one
+    timed?: boolean; // false: Windows doesn't say when this screen shows a picture, so its timing can't be measured
     heldRefreshes?: number; // refreshes the receiver holds this display back to match the others
     index: number;
     label?: string;
