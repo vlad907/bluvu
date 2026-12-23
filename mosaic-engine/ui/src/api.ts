@@ -267,6 +267,7 @@ export interface EndpointDisplay {
   // that much of the picture is left out between the cells.
   part?: { cols: number; rows: number; index: number; gapX?: number; gapY?: number };
   blank?: boolean; // switched off: the screen shows black; the PC and its other screens carry on. Mosaic Receiver only.
+  hold?: number; // refreshes this screen is held back, set by hand (0..2; absent = as the receiver measures). Mosaic Receiver only.
 }
 
 export interface Endpoint {
@@ -320,6 +321,9 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
   version: string;
   screens: Screen[];
   identifySecondsLeft?: number; // its screens show their numbers for this much longer (0 = off)
+  pausedSecondsLeft?: number; // stopped for remote support for this much longer (0 = not stopped)
+  playerStopped?: boolean; // the PC says its player is closed for that
+  canPause?: boolean; // its dashboard is new enough to be stopped from here
   receiverVersion?: string; // the receiver this PC installed (from the engine)
   receiverUpdate?: string;  // why it couldn't update or switch, if so
   appVersion?: string; // the dashboard's version (git commit)
@@ -353,6 +357,7 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
     offsetMaxMs?: number;
     missedRefreshes?: number; // refreshes that repeated a picture because the receiver fell behind
     windowsLateMs?: number; // how much later Windows itself shows this display than the soonest one
+    timed?: boolean; // false: Windows doesn't say when this screen shows a picture, so its timing can't be measured
     heldRefreshes?: number; // refreshes the receiver holds this display back to match the others
     index: number;
     label?: string;
@@ -684,6 +689,7 @@ export const api = {
   putEndpoint: (id: string, e: Partial<Endpoint>) => call<EndpointView>("PUT", `/api/endpoints/${id}`, e),
   deleteEndpoint: (id: string) => call("DELETE", `/api/endpoints/${id}`),
   identifyEndpoint: (id: string, on: boolean) => call<EndpointView>("POST", `/api/endpoints/${id}/identify`, { on }),
+  pauseEndpoint: (id: string, on: boolean, minutes = 30) => call<EndpointView>("POST", `/api/endpoints/${id}/pause`, { on, minutes }),
   blankEndpointDisplay: (id: string, display: number, on: boolean) => call<EndpointView>("POST", `/api/endpoints/${id}/displays/${display}/blank`, { on }),
   saveScene: (name: string) => call<Scene>("POST", "/api/scenes", { name }),
   recallScene: (id: string, transitionMs: number) => call("POST", `/api/scenes/${id}/recall`, { transitionMs }),

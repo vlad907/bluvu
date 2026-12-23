@@ -14,6 +14,7 @@ import glob
 import json
 import logging
 import logging.handlers
+import math
 import os
 import re
 import shutil
@@ -643,6 +644,8 @@ def exe_or_warn():
 
 
 def launch_instances(count):
+    if paused_seconds():
+        return False
     exe = exe_or_warn()
     if not exe:
         return False
@@ -1146,8 +1149,62 @@ def ndi_report():
     return report
 
 
+# --------------------------------------------------------------------------
+# Paused for remote support: the editor's "Stop for remote support" on this PC. The player is
+# closed and kept closed, so someone working on this PC gets its desktop, while this dashboard
+# keeps checking in with the engine and starts the player again when told to. The engine decides;
+# the end time is saved here too, so a pause holds through a restart of this PC and still ends by
+# itself with the engine away.
+# --------------------------------------------------------------------------
+
+PAUSE_MAX_SECONDS = 4 * 3600  # the engine's own limit; a saved end further off than this is a clock that jumped
+
+
+def paused_seconds():
+    """Seconds left of a pause (0 = not paused)."""
+    left = float(cfg("paused_until") or 0) - time.time()
+    return left if 0 < left <= PAUSE_MAX_SECONDS + 60 else 0
+
+
+def set_pause(seconds):
+    """What the engine says at each check-in: paused for this much longer, or 0."""
+    was = paused_seconds()
+    seconds = min(max(float(seconds or 0), 0), PAUSE_MAX_SECONDS)
+    until = time.time() + seconds if seconds else 0
+    with config_lock:
+        moved = abs(until - float(config.get("paused_until") or 0)) > 5
+        config["paused_until"] = until
+    if moved:
+        save_config()
+    if seconds and not was:
+        log.info("Stopped for remote support: the player stays closed for %d min, or until it's started again in the editor", round(seconds / 60))
+        hold_players(force=True)
+        endpoint_state["hurry"] = True
+    elif was and not seconds:
+        log.info("Remote support is over: starting the player again")
+        endpoint_state["hurry"] = True
+
+
+def players_stopped():
+    proc = receiver_state["proc"]
+    return not (proc and proc.poll() is None) and receiver_call("GET", "/health") is None and not count_processes()
+
+
+def hold_players(force=False):
+    """While paused: closes whichever player is running. force: also one that's hung and doesn't answer."""
+    proc = receiver_state["proc"]
+    if force or (proc and proc.poll() is None) or receiver_call("GET", "/health") is not None:
+        stop_receiver()
+    if processes_managed() and (force or count_processes()):
+        with action_lock:
+            kill_all_instances()
+    state["unreachable_streak"] = {}
+
+
 def start_receiver():
     """Starts the receiver unless it answers already. True when it's up."""
+    if paused_seconds():
+        return False
     if receiver_call("GET", "/health"):
         return True
     exe = find_receiver_exe()
@@ -1221,6 +1278,8 @@ def receiver_displays(displays):
                 "window": rect, "screen": screen["device"] if screen else ""}
         if d.get("crop"):  # this screen shows part of the stream (a 2 x 2 from one stream)
             slot["crop"] = d["crop"]
+        if isinstance(d.get("hold"), int):  # held back this many refreshes, set by hand in the editor
+            slot["hold"] = d["hold"]
         out.append(slot)
     return out
 
@@ -1251,6 +1310,8 @@ def identify_displays():
 
 def sync_receiver(displays=None):
     """Keeps the receiver running with the right displays (saved, so it comes back after a reboot)."""
+    if paused_seconds():
+        return
     if displays is not None:
         with config_lock:
             config["receiver_displays"] = receiver_displays([d for d in displays if d.get("stream")])
@@ -1453,14 +1514,15 @@ def endpoint_checkin():
             "screens": [dict(d, edid={k: v for k, v in d["edid"].items() if k not in ("hex", "timings")}) if d.get("edid") else d for d in screens],  # the whole EDID is at /api/displays
             "player": cfg("player") or "studio_monitor", "diagnostics": diagnostics_summary(),
             "receiverVersion": cfg("receiver_version") or "", "receiverUpdate": endpoint_state.get("receiver_update") or "",
-            "appVersion": app_version(), "update": cfg("update_result") or {}}
+            "appVersion": app_version(), "update": cfg("update_result") or {},
+            "canPause": receiver_mode() or processes_managed(), "paused": bool(paused_seconds()) and players_stopped()}
     if net_state["rates"]:
         body["net"] = net_state["rates"]
     body["ndi"] = ndi_report()
     if receiver_mode():
         panels_now, rx = receiver_panels()
         body["panels"] = panels_now
-        body["receiver"] = rx or {"error": "the Mosaic Receiver isn't running"}
+        body["receiver"] = rx or ({} if paused_seconds() else {"error": "the Mosaic Receiver isn't running"})
     else:
         body["panels"] = endpoint_report()
     try:
@@ -1478,9 +1540,14 @@ def endpoint_checkin():
     if reply.get("endpoint") is None:
         if was:
             log.info("No longer an endpoint in the mosaic engine; panels stay as they are")
+        set_pause(0)  # nothing in the editor could end it any more
         return
     if not was:
         log.info("Managed by the mosaic engine as endpoint '%s'", reply["endpoint"].get("name"))
+    set_pause(reply["endpoint"].get("pausedSeconds"))
+    if paused_seconds():
+        hold_players()
+        return  # everything else waits until the player may run again
     # Keep the receiver current (it's downloaded from the engine), and only switch to it when this
     # PC has one: otherwise Studio Monitor stays, so the screens never go black.
     ready = update_receiver(reply.get("receiverPackage"))
@@ -1503,7 +1570,8 @@ def endpoint_loop():
             endpoint_checkin()
         except Exception:
             log.exception("Endpoint check-in failed")
-        time.sleep(ENDPOINT_INTERVAL)
+        # Just paused or started again: tell the engine right away, someone is waiting for it.
+        time.sleep(1 if endpoint_state.pop("hurry", False) else ENDPOINT_INTERVAL)
 
 
 # --------------------------------------------------------------------------
@@ -1554,6 +1622,9 @@ def initial_startup():
         sync_receiver()
         state["phase"] = "running"
         return
+    if paused_seconds():
+        state["phase"] = "running"  # the watchdog opens the monitors when the pause ends
+        return
     with action_lock:
         state["phase"] = "launching"
         ports = [p["port"] for p in panels()]
@@ -1576,6 +1647,9 @@ def watchdog_tick():
         mosaic_watchdog()
     except Exception:
         log.exception("Mosaic engine check failed")
+    if paused_seconds():
+        hold_players()
+        return
     if receiver_mode():
         sync_receiver()  # restarts it if it stopped, and gives it its displays again
         return
@@ -2174,7 +2248,7 @@ def status_payload():
                            current_config=current))
     return {
         "panels": result,
-        "phase": state["phase"],
+        "phase": "stopped for remote support, %d min left" % math.ceil(paused_seconds() / 60) if paused_seconds() else state["phase"],
         "process_count": state["process_count"] if processes_managed() and not receiver_mode() else None,
         "processes_managed": processes_managed(),
         "exe_path": find_exe() if processes_managed() else None,

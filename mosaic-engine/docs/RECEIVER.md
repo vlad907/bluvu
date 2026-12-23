@@ -90,6 +90,18 @@ and each endpoint chooses its player, so a PC can switch back at any time.
    showing numbers. Over the API: `POST /api/endpoints/<id>/identify` with `{"on": true}` (optional
    `"minutes"`, 1 to 60) or `{"on": false}`. The PC picks it up at its next check-in (within 5 seconds).
    Mosaic Receiver only.
+   **Stop for remote support** (endpoint panel, at the top): closes the player on that PC and keeps it closed,
+   so someone working on it remotely gets a desktop that nothing covers. The receiver otherwise puts itself
+   back on top every second, and the dashboard restarts it within seconds of being closed.
+   - The PC's dashboard keeps running and checks in every 5 seconds; that is how it hears *Start again now*.
+     Wait for the panel to say **Stopped**: the PC has then confirmed that the player is closed.
+   - It starts again by itself after the time picked (30 minutes by default, 4 hours at most), so a forgotten
+     stop doesn't leave screens on the desktop.
+   - It holds through a restart of the PC, of its dashboard or of the engine. With the engine away, the PC
+     starts again by itself at the end of the time.
+   - Works with both players. The engine itself and the other PCs carry on.
+   - Over the API: `POST /api/endpoints/<id>/pause` with `{"on": true}` (optional `"minutes"`, 1 to 240) or
+     `{"on": false}`. The PC needs this version of the dashboard; an older one gets a 409.
 5. **Switch back** by choosing *NDI Studio Monitor*: the receiver stops and the Studio Monitors return.
 
 Checks without hardware:
@@ -218,6 +230,12 @@ The receiver measures it and corrects it:
   between two refreshes (monitors whose refreshes aren't lined up) is left alone.
 - `screenSpreadNowMs` (last ~2 s) shows the result; it should drop to about 0 a few seconds after the
   receiver starts.
+
+- Windows doesn't always say when a display shows a picture. Then nothing can be measured, and nothing is
+  held back: `timed` is false for that display and the receiver logs it (before this, its zeros read as "in
+  step" while the top row of the venue's 2x2 ran a refresh behind). Set the hold-back by hand there: "Hold
+  back" on each display in the editor, `"hold": 0..2` in the display's config (absent or -1 = as measured). It
+  applies within seconds, without making the windows again, also with "Line up this PC's screens" off.
 
 It's on by default (`"compensate": true` in the receiver config). The self-test simulates two late
 displays and checks the other two get held back and all four line up, also on a slow GPU.
