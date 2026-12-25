@@ -176,8 +176,6 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
             add("input", name, name + " changed from " + std::to_string(w0) + "x" + std::to_string(h0) + " to " + std::to_string(w) + "x" + std::to_string(h));
         int64_t dropped = in.value("dropped", int64_t{0}) - before.value("dropped", int64_t{0});
         if (dropped > 0) add("input", name, name + ": " + std::to_string(dropped) + " frame" + (dropped == 1 ? "" : "s") + " dropped on the way in");
-        if (in.value("moved", int64_t{0}) > before.value("moved", int64_t{0}))
-            add("input", name, name + " came back at another network address; it was connected again by name");
 
         // Delivering fewer frames than it says it sends: one event when it starts (under 96 %),
         // one when it's over (98.5 % again), with how long and how low. Not while its signal is lost.
@@ -270,99 +268,6 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
         if (droppedTotal > 0) add("output", name, name + ": " + std::to_string(droppedTotal) + " frame" + (droppedTotal == 1 ? "" : "s") + " not sent (" + names(droppedOn) + ")");
         if (!lostOn.empty()) add("output", name, name + ": a receiver stopped taking " + names(lostOn));
         if (!gainedOn.empty()) add("output", name, name + ": a receiver started taking " + names(gainedOn));
-    }
-
-    // ---- does every screen show its own stream? ----
-    // The streams come back at other network ports when the media server starts again, and a
-    // receiver can end up on a neighbour's (Pour House, 2026-12-24). The PC itself notices when
-    // the name in the frames isn't the one it asked for, and connects again; it's said here. An
-    // output nobody is connected to though a screen should show it is the same thing seen from
-    // this side, also with a receiver too old to notice (but two swapped streams look fine here).
-    {
-        const double now = cur.value("t", 0.0);
-        if (st.since < 0) st.since = now;
-        std::map<std::string, int> conns;
-        std::map<std::string, std::string> canvasNames;
-        for (auto& c : listOf(cur, "canvases")) {
-            canvasNames[c.value("id", "")] = c.value("name", c.value("id", ""));
-            for (auto& o : listOf(c, "outputs"))
-                if (o.contains("conn")) conns[c.value("id", "") + "|" + o.value("id", "")] = o.value("conn", -1);
-        }
-        std::map<std::string, std::pair<std::string, std::string>> idle;  // output nobody takes -> its name, the PC that should
-        std::vector<std::string> bad, away;
-        std::set<std::string> wrongNow;
-        int screens = 0, unchecked = 0;
-        bool waiting = false;
-        auto was = byKey(listOf(prev, "receivers"), "host");
-        for (auto& r : listOf(cur, "receivers")) {
-            const std::string host = r.value("host", ""), pc = r.value("name", host);
-            if (!r.value("online", false)) {
-                away.push_back(pc);
-                for (auto& f : st.flags)
-                    if (f.rfind("wrong:" + host + ":", 0) == 0) wrongNow.insert(f);  // unknown while it's away: neither over nor new
-                continue;
-            }
-            std::map<int, int> before;
-            if (auto p = was.find(host); p != was.end())
-                for (auto& d : listOf(*p->second, "shows")) before[d.value("index", 0)] = d.value("reconnects", 0);
-            for (auto& d : listOf(r, "shows")) {
-                ++screens;
-                const std::string name = d.value("name", ""), wrong = d.value("wrong", ""), out1 = d.value("canvas", "") + "|" + d.value("output", "");
-                const int index = d.value("index", 0);
-                const std::string key = "wrong:" + host + ":" + std::to_string(index);
-                if (!d.value("checked", false)) ++unchecked;
-                if (!d.value("playing", false) && wrong.empty()) waiting = true;
-                if (auto b = before.find(index); b != before.end() && d.value("reconnects", 0) > b->second)
-                    add("check", pc, pc + ": " + name + " was getting another screen's stream; it connected again");
-                if (!wrong.empty()) {
-                    wrongNow.insert(key);
-                    if (st.flags.insert(key).second) add("check", pc, pc + ": " + name + " is showing " + wrong + " instead of its own stream");
-                    bad.push_back(name + " (" + pc + ")");
-                }
-                if (auto c = conns.find(out1); c != conns.end() && c->second == 0) {
-                    idle[out1] = {name, pc};
-                    if (wrong.empty()) bad.push_back(name + " (" + pc + ")");
-                }
-            }
-        }
-        for (auto f = st.flags.begin(); f != st.flags.end();) {
-            if (f->rfind("wrong:", 0) != 0 || wrongNow.count(*f)) {
-                ++f;
-                continue;
-            }
-            const std::string host = f->substr(6, f->rfind(':') - 6);
-            add("check", host, host + ": display " + f->substr(f->rfind(':') + 1) + " is no longer showing another screen's stream");
-            f = st.flags.erase(f);
-        }
-        // Nothing connected for 20 s (a receiver starting takes a few), said once.
-        for (auto u = st.unwatched.begin(); u != st.unwatched.end();) u = idle.count(u->first) ? std::next(u) : st.unwatched.erase(u);
-        for (auto f = st.flags.begin(); f != st.flags.end();) f = f->rfind("unwatched:", 0) == 0 && !idle.count(f->substr(10)) ? st.flags.erase(f) : std::next(f);
-        for (auto& [key, who] : idle) {
-            double since = st.unwatched.emplace(key, now).first->second;
-            if (now - since >= 20 && st.flags.insert("unwatched:" + key).second)
-                add("check", canvasNames[key.substr(0, key.find('|'))], "nothing is connected to " + who.first + ", though " + who.second + " should be showing it: that screen may show another picture");
-        }
-        // Once after the engine started, when the PCs have had time to come back: all right, or which not.
-        const double up = now - st.since;
-        if (!st.startChecked && up >= 45 && (up >= 120 || (away.empty() && !waiting && bad.empty()))) {
-            st.startChecked = true;
-            auto list = [](std::vector<std::string> v) {
-                std::sort(v.begin(), v.end());
-                v.erase(std::unique(v.begin(), v.end()), v.end());
-                std::string s;
-                for (auto& x : v) s += (s.empty() ? "" : ", ") + x;
-                return s;
-            };
-            if (screens || !away.empty()) {
-                std::string text;
-                if (!bad.empty()) text = "after the start, these screens are not on their own stream: " + list(bad);
-                else if (waiting) text = "after the start, some screens still aren't playing";
-                else if (screens && !unchecked) text = "after the start, all " + std::to_string(screens) + " screens are on their own stream";
-                else if (screens) text = "after the start, every output is connected, but " + std::to_string(unchecked) + " of " + std::to_string(screens) + " screens can't say which stream they show (older receiver)";
-                if (!away.empty()) text += std::string(text.empty() ? "after the start, " : "; ") + "not back yet: " + list(away);
-                add("check", "media server", text);
-            }
-        }
     }
 
     // ---- receiving PCs ----

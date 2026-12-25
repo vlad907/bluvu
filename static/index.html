@@ -3,529 +3,232 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Screen PC</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Crect width='18' height='18' rx='5' fill='%236ea3ff'/%3E%3Cpath d='M9 0h4a5 5 0 0 1 5 5v4H9zM0 9h9v9H5a5 5 0 0 1-5-5z' fill='%232f6fe4'/%3E%3C/svg%3E">
+<title>Video Wall Control</title>
 <style>
-  /* The same look as the Mosaic editor (mosaic-engine/ui/src/styles.css). The typeface's license is geist-OFL.txt. */
-  @font-face {
-    font-family: "Geist Variable"; font-style: normal; font-weight: 100 900; font-display: swap;
-    src: url("/geist.woff2") format("woff2");
-  }
   :root {
-    --bg: #0d0e10; --surface: #151618; --field: #1f2124; --field-hover: #282b2f; --active: #41454d;
-    --line: #25272b; --line-strong: #33363c; --text: #ededf0; --soft: #b9bcc5; --muted: #9b9ea7; --faint: #757982;
-    --accent: #2f6fe4; --accent-hover: #3f7df0; --accent-light: #6ea3ff; --selected: #1b2a45;
-    --ok: #2fcf73; --warn: #f5a524; --bad: #ff8080; --bad-line: #4a2a2d;
-    color-scheme: dark;
+    --bg: #0f1115; --panel: #181b22; --panel-2: #1f232c; --border: #2a2f3a;
+    --text: #e6e8ec; --muted: #8b93a3; --accent: #4c8dff; --ok: #3ccf7a;
+    --warn: #f0b429; --bad: #ef5454;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  html, body { height: 100%; margin: 0; }
-  body {
-    background: var(--bg); color: var(--text); font: 13px/1.45 "Geist Variable", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-    font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
-    display: grid; grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr) 312px;
-  }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 5px; border: 3px solid transparent; background-clip: padding-box; }
-  ::-webkit-scrollbar-track { background: transparent; }
-
-  button, select, input { font: inherit; color: var(--text); }
-  button, a.button {
-    height: 28px; padding: 0 10px; border-radius: 6px; border: 1px solid transparent; background: var(--field); cursor: pointer;
-    display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; color: var(--text); text-decoration: none; transition: background .12s;
-  }
-  button:hover, a.button:hover { background: var(--field-hover); }
-  button:disabled { opacity: .4; cursor: default; }
-  button.primary { background: var(--accent); color: #fff; font-weight: 500; }
-  button.primary:hover { background: var(--accent-hover); }
-  button.danger { background: transparent; color: var(--bad); border-color: var(--bad-line); }
-  button.danger:hover { background: #ff808014; }
-  button.solid { background: #d64545; border-color: transparent; color: #fff; font-weight: 500; }
-  button.solid:hover { background: #e25555; }
-  button.quiet { height: auto; padding: 0; background: none; color: var(--muted); }
-  button.quiet:hover { color: var(--text); }
-  select, input[type="text"] { height: 28px; min-width: 0; width: 100%; padding: 0 10px; border-radius: 6px; border: 1px solid transparent; background: var(--field); outline: none; }
-  select {
-    appearance: none; padding-right: 26px; cursor: pointer; text-overflow: ellipsis;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239b9ea7' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    background-repeat: no-repeat; background-position: right 10px center;
-  }
-  option { background: var(--field); }
-  select:hover, input[type="text"]:hover { background-color: var(--field-hover); }
-  select:focus, input[type="text"]:focus { border-color: var(--accent-light); }
-  input::placeholder { color: var(--faint); }
-  :is(button, a, input[type="checkbox"], [role="button"]):focus-visible { outline: 2px solid var(--accent-light); outline-offset: 1px; }
-  input[type="checkbox"] {
-    appearance: none; flex: none; width: 28px; height: 16px; margin: 0; border-radius: 8px; cursor: pointer; background: var(--active);
-    background-image: radial-gradient(circle at 8px 8px, #fff 5.5px, transparent 6.2px); background-repeat: no-repeat; background-size: 16px 16px;
-  }
-  input[type="checkbox"]:checked { background-color: var(--accent); background-position: 12px 0; }
-
-  h1 { font-size: 15px; font-weight: 600; margin: 0; }
-  h2 { font-size: 13px; font-weight: 600; margin: 0; }
-  small, .muted { font-size: 12px; color: var(--muted); }
-  .warn { color: var(--warn) !important; }
-  .bad { color: var(--bad) !important; }
-  .spacer { flex: 1; }
-  .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-  .dot.on { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
-  .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-
-  .topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: var(--surface); border-bottom: 1px solid var(--line); min-width: 0; }
-  .logo { flex: none; width: 18px; height: 18px; border-radius: 5px; background: conic-gradient(var(--accent) 0 25%, #9cc0ff 0 50%, var(--accent) 0 75%, #6ea3ff 0); }
-  .topbar h1 { margin-left: 1px; }
-  .pill { display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 10px; border-radius: 12px; background: var(--field); color: var(--soft); min-width: 0; }
-
-  main { overflow: auto; padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 22px; min-width: 0; }
-  main > * { flex: none; }
-  .notice { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px; border-radius: 6px; background: #f5a52414; border: 1px solid #f5a5243d; }
-  .notice.serious { background: #ff80801a; border-color: var(--bad-line); }
-  .notices { display: flex; flex-direction: column; gap: 8px; }
-  .notices:not(:has(> :not([hidden]))) { display: none; }
-  .notice .line { display: flex; gap: 8px; }
-
-  .places { display: flex; gap: 24px; align-items: flex-start; }
-  .places:not(:has(> :not([hidden]))) { display: none; }
-  .places h2 { margin-bottom: 8px; }
-  .places h2 small { font-weight: 400; margin-left: 6px; }
-  /* This PC's part of the whole mosaic: the rest of it is dimmed. */
-  #mosaicWrap { flex: 1; min-width: 0; }
-  #mosaicMap { display: block; width: 100%; max-height: 46vh; border-radius: 6px; background: #000; border: 1px solid var(--line-strong); }
-  #mosaicMap text { font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-  #mosaicMap .other { fill: none; stroke: #ffffff59; vector-effect: non-scaling-stroke; }
-  #mosaicMap .other-name { fill: #ffffffa6; font-weight: 500; }
-  #mosaicMap .mine { fill: #6ea3ff14; stroke: var(--accent-light); stroke-width: 2.5; vector-effect: non-scaling-stroke; cursor: pointer; }
-  #mosaicMap .mine:hover { fill: #6ea3ff40; }
-  #mosaicMap .mine.picked { fill: #2f6fe48c; stroke: #fff; }
-  #mosaicMap .mine.warn { stroke: var(--warn); } #mosaicMap .mine.bad { stroke: var(--bad); }
-  #mosaicMap .badge { fill: var(--accent); pointer-events: none; }
-  #mosaicMap .badge-number { fill: #fff; }
-
-  /* Where this PC's screens are, as Windows has them arranged. */
-  #mapWrap { flex: 1; min-width: 0; }
-  #mosaicWrap:not([hidden]) + #mapWrap { flex: 0 0 min(300px, 32%); }
-  #mosaicWrap:not([hidden]) + #mapWrap .tile { padding: 5px 8px; }
-  #mosaicWrap:not([hidden]) + #mapWrap .tile small { display: none; }
-  #mosaicWrap:not([hidden]) + #mapWrap .tile .number { font-size: 18px; top: 4px; right: 8px; }
-  .map { position: relative; width: 100%; margin: 0 auto; }
-  .tile {
-    position: absolute; display: flex; flex-direction: column; justify-content: flex-end; gap: 1px; padding: 8px 12px; overflow: hidden; cursor: pointer; color: var(--text) !important;
-    border-radius: 6px; background: var(--surface); border: 1px solid var(--line-strong); transition: background .12s;
-  }
-  .tile:hover, .tile.picked { background: var(--selected); border-color: var(--accent-light); }
-  .tile.warn { border-color: var(--warn); }
-  .tile.bad { border-color: var(--bad); }
-  .tile.unused { border-style: dashed; background: transparent; cursor: default; }
-  .tile .number { position: absolute; top: 6px; right: 12px; font-size: 26px; font-weight: 600; color: var(--active); }
-  .tile .name { display: flex; align-items: center; gap: 7px; font-weight: 600; min-width: 0; }
-
-  .head { display: flex; align-items: center; gap: 10px; min-height: 28px; margin-bottom: 6px; }
-  .screen {
-    display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.35fr) minmax(0, 1.5fr) minmax(0, .85fr); gap: 4px 18px; align-items: center;
-    padding: 9px 10px; margin: 0 -10px; border-top: 1px solid var(--line);
-  }
-  .screen.picked { background: var(--selected); }
-  .screen .who { display: flex; align-items: center; gap: 9px; font-weight: 500; min-width: 0; }
-  .screen .state { display: flex; align-items: center; justify-content: flex-end; gap: 8px; text-align: right; }
-  .screen .source { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-  .screen.dirty { box-shadow: inset 2px 0 var(--warn); }
-  .setup .screen { grid-template-columns: minmax(0, .7fr) minmax(0, 1.7fr) minmax(0, 1.4fr) minmax(0, 1.15fr); }
-
-  .tabs { display: flex; gap: 2px; }
-  .tabs button { background: transparent; color: var(--muted); }
-  .tabs button[aria-selected="true"] { background: var(--field); color: var(--text); }
-  .log { max-height: 300px; min-height: 90px; overflow: auto; padding: 8px 12px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); }
-  .log > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 2px 0; }
-  .log time { color: var(--faint); white-space: nowrap; }
-  .log span { overflow-wrap: anywhere; color: var(--soft); }
-  .log .WARNING span { color: var(--warn); } .log .ERROR span { color: var(--bad); }
-
-  aside { overflow: auto; background: var(--surface); border-left: 1px solid var(--line); }
-  aside section { padding: 12px 16px 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
-  aside h2 { display: flex; align-items: center; gap: 8px; }
-  aside h2 .quiet { margin-left: auto; font-size: 12px; font-weight: 400; }
-  .fact { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
-  .fact > span:first-child { color: var(--muted); }
-  .fact > :last-child { text-align: right; overflow-wrap: anywhere; }
-  .toggle { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--soft); cursor: pointer; }
-  .pair { display: flex; gap: 6px; }
-  .pair > button, .pair > a { flex: 1; }
-  .streams { display: flex; flex-direction: column; gap: 6px; }
-  .streams div { display: flex; align-items: baseline; gap: 8px; }
-  .streams div > span { flex: 1; overflow-wrap: anywhere; min-width: 0; }
-  .streams .away { opacity: .55; }
-
-  dialog { width: min(400px, calc(100vw - 32px)); padding: 18px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); }
-  dialog::backdrop { background: #000a; }
-  dialog h2 { font-size: 15px; }
-  dialog p { margin: 8px 0 18px; color: var(--soft); }
-  dialog .pair { justify-content: flex-end; }
-  dialog .pair > button { flex: none; }
-  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); max-width: 90vw; padding: 9px 14px; border-radius: 6px; background: var(--field-hover); border: 1px solid var(--line-strong); z-index: 5; }
-
-  @media (max-width: 860px) {
-    html, body { height: auto; }
-    body { display: block; }
-    .places { flex-direction: column; gap: 18px; }
-    .places > * { width: 100%; flex: none !important; }
-    .topbar { position: sticky; top: 0; z-index: 2; height: 48px; }
-    main { padding: 16px; overflow: visible; }
-    aside { border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
-    .screen, .setup .screen { grid-template-columns: minmax(0, 1fr) auto; }
-    .screen .source, .screen .where { grid-column: 1 / -1; }
-    .screen .state { grid-row: 1; grid-column: 2; }
-    .setup .screen .state { grid-row: auto; grid-column: 1 / -1; justify-content: space-between; }
-    .tile { padding: 5px 7px; } .tile .number { font-size: 15px; top: 3px; right: 7px; } .tile small { display: none; }
-  }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+           justify-content: space-between; padding: 14px 20px; border-bottom: 1px solid var(--border);
+           background: var(--panel); position: sticky; top: 0; z-index: 2; }
+  h1 { font-size: 17px; margin: 0; font-weight: 600; }
+  .meta { color: var(--muted); font-size: 13px; display: flex; gap: 16px; flex-wrap: wrap; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+  main { padding: 20px; max-width: 1200px; margin: 0 auto; }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 16px;
+          display: flex; flex-direction: column; gap: 12px; }
+  .card.dirty { border-color: var(--warn); }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .card-head h2 { font-size: 15px; margin: 0; }
+  .port { color: var(--muted); font-size: 12px; font-family: ui-monospace, Consolas, monospace; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px;
+         background: var(--bad); }
+  .dot.on { background: var(--ok); }
+  .live { background: var(--panel-2); border-radius: 6px; padding: 8px 10px; font-size: 13px; }
+  .live div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .live span { color: var(--muted); }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=text] { width: 100%; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; font: inherit; }
+  input[type=text] { margin-top: 6px; }
+  button { background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+           border-radius: 6px; padding: 7px 12px; font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; }
+  .badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; background: var(--panel-2);
+           color: var(--muted); border: 1px solid var(--border); }
+  .badge.match { color: var(--ok); border-color: #2d5a3f; }
+  .badge.mismatch { color: var(--warn); border-color: #5e4b1d; }
+  section.log { margin-top: 24px; }
+  section.log h3 { font-size: 14px; margin: 0 0 8px; display: flex; justify-content: space-between; align-items: center; }
+  #log { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+         max-height: 280px; overflow: auto; font: 12px/1.5 ui-monospace, Consolas, monospace; }
+  #log .WARNING { color: var(--warn); } #log .ERROR { color: var(--bad); }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel-2);
+           border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; display: none;
+           max-width: 90vw; z-index: 5; }
+  .banner { background: #2a2113; border: 1px solid #5e4b1d; border-radius: 10px; padding: 12px 14px;
+            margin-bottom: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .banner-row { display: flex; gap: 8px; }
+  .banner-row input { margin-top: 0; }
+  .streams-wrap { margin-bottom: 20px; }
+  .streams-wrap h3 { font-size: 14px; margin: 0 0 8px; }
+  #streams { display: flex; flex-wrap: wrap; gap: 8px; }
+  .stream { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+            display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
+  .stream b { font-weight: 600; overflow-wrap: anywhere; }
+  .stream span { font-size: 12px; color: var(--muted); }
+  .stream.live { border-color: #2d5a3f; } .stream.live span { color: var(--ok); }
+  .stream.offline { opacity: .6; }
+  .muted { color: var(--muted); }
+  .mosaic { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+            margin-bottom: 20px; display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+  .mosaic h3 { font-size: 14px; margin: 0; display: flex; align-items: center; }
+  .mosaic .info { flex: 1; min-width: 220px; color: var(--muted); font-size: 13px; }
+  .mosaic .info b { color: var(--text); font-weight: 600; }
+  .mosaic .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .switch { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+  .mosaic .host { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .mosaic .host input { margin-top: 0; max-width: 260px; }
 </style>
 </head>
 <body>
-<header class="topbar">
-  <span class="logo"></span>
-  <h1 id="pcName" class="cut">Screen PC</h1>
-  <span class="pill"><span class="dot" id="phaseDot"></span><span id="phase" class="cut">connecting…</span></span>
-  <span class="spacer"></span>
-  <a class="button" id="editor" target="_blank" rel="noopener" hidden>Open editor ↗</a>
-  <button id="btnRestart" class="danger" hidden>Restart player</button>
-  <button id="btnApplyAll" class="primary" hidden>Save &amp; apply all</button>
+<header>
+  <div>
+    <h1>Video Wall Control</h1>
+    <div class="meta">
+      <span>Service: <b id="phase">…</b></span>
+      <span id="procWrap">Studio Monitors: <b id="procs">…</b></span>
+      <span>Watchdog: <b id="lastCheck">–</b></span>
+      <span>Sources: <b id="srcCount">–</b></span>
+      <span title="Endpoints are set up in the mosaic editor (Endpoints), by this PC's name">Endpoint: <b id="endpoint">–</b></span>
+    </div>
+  </div>
+  <div class="toolbar">
+    <label class="switch" title="Watchdog re-applies the saved source if a panel drifts">
+      <input type="checkbox" id="enforce"> Enforce mapping
+    </label>
+    <button id="btnSources">Refresh sources</button>
+    <button id="btnReapply">Re-apply saved</button>
+    <button id="btnSnap" title="Move each Studio Monitor window onto the screen you want, then click this to make it fill that screen">Snap to screens</button>
+    <button id="btnRestart" class="danger">Restart monitors</button>
+    <button id="btnApplyAll" class="primary">Save &amp; apply all</button>
+  </div>
 </header>
 
-<main id="main">
-  <div class="notices">
-    <div class="notice serious" id="offline" hidden></div>
-    <div class="notice" id="paused" hidden></div>
-    <div class="notice" id="serverAway" hidden></div>
-    <div class="notice" id="notSetUp" hidden></div>
-    <div class="notice" id="exeMissing" hidden>
-      <b>NDI Studio Monitor wasn't found, so the screens can't be started automatically.</b>
-      <small>Searched: <span id="exeRoots"></span>. Paste the full path to the Studio Monitor .exe
-        (in File Explorer, Shift + right-click the file &gt; <i>Copy as path</i>).</small>
-      <div class="line">
-        <input type="text" id="exeInput" aria-label="Path to Studio Monitor" placeholder="C:\Program Files\NDI\NDI 6 Tools\Studio Monitor\Application.Network.VideoMonitor2.x64.exe">
-        <button id="btnExe" class="primary">Save path</button>
-      </div>
+<main>
+  <section id="exeBanner" class="banner" hidden>
+    <b>NDI Studio Monitor wasn't found, so the panels can't be started automatically.</b>
+    <div class="muted">Searched: <span id="exeRoots"></span>. Paste the full path to the Studio Monitor .exe
+      (in File Explorer, Shift + right-click the file &gt; <i>Copy as path</i>).</div>
+    <div class="banner-row">
+      <input type="text" id="exeInput" placeholder="C:\Program Files\NDI\NDI 6 Tools\Studio Monitor\Application.Network.VideoMonitor2.x64.exe">
+      <button id="btnExe" class="primary">Save path</button>
     </div>
-  </div>
-
-  <div class="places">
-    <section id="mosaicWrap" hidden>
-      <h2>In the mosaic <small id="mosaicNote"></small></h2>
-      <svg id="mosaicMap" role="img" aria-label="The mosaic, with this PC's screens marked"></svg>
-    </section>
-    <section id="mapWrap">
-      <h2>On this PC <small>as Windows has the screens</small></h2>
-      <div class="map" id="map"></div>
-    </section>
-  </div>
-
-  <section id="screensSection">
-    <div class="head"><h2>Screens</h2><small id="summary"></small></div>
-    <div id="screens"></div>
   </section>
-
-  <section>
-    <div class="head">
-      <h2>Log</h2>
-      <div class="tabs" role="tablist" id="tabs">
-        <button role="tab" data-tab="activity" aria-selected="true">Activity</button>
-        <button role="tab" data-tab="player" aria-selected="false">Player</button>
-        <button role="tab" data-tab="driver" aria-selected="false">Display driver</button>
-      </div>
-      <span class="spacer"></span>
-      <button class="quiet" id="btnLog">Refresh</button>
+  <section class="mosaic" id="mosaic" hidden>
+    <h3><span class="dot" id="mosaicDot"></span>Mosaic engine</h3>
+    <div class="info" id="mosaicInfo">…</div>
+    <div class="actions">
+      <label class="switch" title="Start the engine at boot and restart it if it stops">
+        <input type="checkbox" id="mosaicEnabled"> Run engine
+      </label>
+      <a id="mosaicEditor" target="_blank" rel="noopener"><button>Open editor</button></a>
+      <button id="btnAssign" class="primary" title="Panel 1 shows Mosaic_Output_01, panel 2 shows _02, …">Show mosaic on panels</button>
+      <button id="btnMosaicRestart" class="danger">Restart engine</button>
     </div>
-    <div class="log" id="log"></div>
+    <div class="host" title="Leave empty when the engine runs on this PC">
+      Engine PC
+      <input type="text" id="mosaicHost" placeholder="this PC (or e.g. MEDIASERVER / 192.168.1.20)">
+      <button id="btnMosaicHost">Save</button>
+    </div>
+  </section>
+  <section class="streams-wrap">
+    <h3>NDI streams on the network (<span id="streamCount">0</span>)</h3>
+    <div id="streams"></div>
+  </section>
+  <div class="grid" id="grid"></div>
+  <section class="log">
+    <h3>Activity <button id="btnLog">Refresh</button></h3>
+    <div id="log"></div>
   </section>
 </main>
-
-<aside>
-  <section id="server">
-    <h2><span class="dot" id="serverDot"></span>Media server</h2>
-    <small id="serverInfo"></small>
-    <div class="fact" id="serverFpsRow"><span>Drawing</span><span id="serverFps"></span></div>
-    <div class="fact" id="serverLayoutRow"><span>Layout</span><span id="serverLayout"></span></div>
-    <div class="fact" id="serverNdiRow"><span>NDI</span><span id="serverNdi"></span></div>
-    <label class="toggle" id="engineToggle" title="Start the engine at boot and restart it if it stops">Run it on this PC <input type="checkbox" id="engineEnabled"></label>
-    <div class="pair" title="Leave empty when the media server is this PC">
-      <input type="text" id="serverHost" aria-label="Media server's name or address" placeholder="this PC, or its name or address">
-      <button id="btnServerHost" style="flex: none">Save</button>
-    </div>
-    <button id="btnAssign" title="Panel 1 shows the first output, panel 2 the second, …">Show Mosaic's outputs on the panels</button>
-    <button id="btnEngineRestart" class="danger">Restart engine</button>
-  </section>
-
-  <section>
-    <h2>This PC</h2>
-    <div class="fact"><span>PC name</span><span id="host">–</span></div>
-    <div class="fact"><span>Set up as</span><span id="endpoint">–</span></div>
-    <div class="fact"><span>Player</span><span id="player">–</span></div>
-    <div class="fact" id="monitorsRow"><span>Running</span><span id="monitors">–</span></div>
-    <div class="fact"><span>Last check</span><span id="lastCheck">–</span></div>
-    <div class="fact" title="This PC's software version"><span>Version</span><span id="version">–</span></div>
-  </section>
-
-  <section id="gpu" hidden>
-    <h2>Graphics card</h2>
-    <div class="fact" id="gpuErrorRow"><span>Readings</span><span id="gpuError"></span></div>
-    <div class="fact"><span>In use</span><span id="gpuUse"></span></div>
-    <div class="fact"><span>Temperature</span><span id="gpuTemp"></span></div>
-    <div class="fact"><span>Memory</span><span id="gpuMemory"></span></div>
-    <div class="fact" id="gpuSlowRow" title="The card slowed itself down in the last ten minutes, to protect itself or to stay within its power limit"><span>Slowed down</span><span id="gpuSlow"></span></div>
-    <div class="fact" title="Errors the graphics driver reported to Windows, and screens that came or went, in the last hour"><span>Last hour</span><span id="driverHour"></span></div>
-  </section>
-
-  <section id="studio" hidden>
-    <h2>Studio Monitor</h2>
-    <label class="toggle" title="Puts the saved source back when a screen shows something else">Keep screens on their saved source <input type="checkbox" id="enforce"></label>
-    <div class="pair">
-      <button id="btnReapply" title="Send every screen its saved source again">Re-apply saved</button>
-      <button id="btnSnap" title="Move each Studio Monitor window onto the screen you want, then press this to make it fill that screen">Snap to screens</button>
-    </div>
-  </section>
-
-  <section>
-    <h2>NDI streams <small id="streamCount"></small><button class="quiet" id="btnSources">Search again</button></h2>
-    <div class="streams" id="streams"></div>
-  </section>
-</aside>
-
-<dialog id="ask">
-  <h2 id="askTitle"></h2>
-  <p id="askText"></p>
-  <div class="pair">
-    <button id="askNo">Cancel</button>
-    <button id="askYes"></button>
-  </div>
-</dialog>
-<div id="toast" role="status" hidden></div>
+<div id="toast"></div>
 
 <script>
 const OTHER = "__other__";
 let sources = [];
-let sourcesError = "";
 let status = null;
-let server = null;
-let place = null;           // where this PC's screens are in the mosaic
-let diagnostics = null;
-let activity = [];
-let tab = "activity";
-let picked = null;          // the screen clicked in the picture or the list (its key)
-let lastAnswer = null;      // when this PC last answered
-const dirty = new Set();    // ports with unsaved edits
+const dirty = new Set();   // ports with unsaved edits
 
 const $ = (id) => document.getElementById(id);
-const el = (tag, cls = "", text = "") => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text) e.textContent = text;
-  return e;
-};
 
-async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: { "Content-Type": "application/json" },
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
 
 function toast(msg, ms = 3500) {
-  $("toast").textContent = msg;
-  $("toast").hidden = false;
+  const t = $("toast");
+  t.textContent = msg;
+  t.style.display = "block";
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => ($("toast").hidden = true), ms);
+  toast.timer = setTimeout(() => (t.style.display = "none"), ms);
 }
 
-function ask(title, text, yes, danger) {
-  $("askTitle").textContent = title;
-  $("askText").textContent = text;
-  $("askYes").textContent = yes;
-  $("askYes").className = danger ? "solid" : "primary";
-  $("ask").returnValue = "";
-  $("ask").showModal();
-  return new Promise((done) => $("ask").addEventListener("close", () => done($("ask").returnValue === "yes"), { once: true }));
-}
-
-const ours = () => status.player === "mosaic";
-const managed = () => !!status.endpoint?.managed;
-const paused = () => status.phase.startsWith("stopped for remote support");
-// The Mosaic Receiver's screens all answer on one port, so there a screen is told apart by its number.
-const keyOf = (p) => (ours() ? "screen-" + p.index : "port-" + p.port);
-const streamName = (s) => /\((.*)\)\s*$/.exec(s || "")?.[1] ?? s ?? "";
-const streamPc = (s) => /^(.*?)\s*\(.*\)\s*$/.exec(s || "")?.[1] ?? "";
-const PLAYER_STATES = { "waiting for source": "waiting for its stream", "receiver not running": "player not running" };
-
-// What a screen is doing: [dot, words].
-function stateOf(p) {
-  if (paused()) return ["", "stopped"];
-  if (ours()) {
-    if (p.status === "blank") return ["", "off (black)"];
-    if (p.status === "identify") return ["on", "showing its number"];
-    if (p.status.startsWith("ok")) return ["on", p.fps ? `playing · ${Math.round(p.fps)} fps` : "playing"];
-    if (p.status === "wrong stream") return ["warn", p.current_source ? `getting ${streamName(p.current_source)} instead` : "getting another stream"];
-    return ["bad", PLAYER_STATES[p.status] || p.status];
+function fillSelect(select, options, value, placeholder) {
+  select.replaceChildren();
+  if (placeholder) select.add(new Option(placeholder, ""));
+  const values = new Set();
+  for (const o of options) {
+    if (values.has(o.value)) continue;
+    values.add(o.value);
+    select.add(new Option(o.label, o.value));
   }
-  if (!p.reachable) return ["bad", "Studio Monitor not answering"];
-  if (!p.ndi_source) return ["", "no source saved"];
-  if (p.current_source === p.ndi_source) return ["on", "playing"];
-  return ["warn", p.current_source ? "not its saved source" : "playing nothing"];
+  select.add(new Option("Other (type manually)…", OTHER));
+  if (value && !values.has(value)) select.add(new Option(value + "  (saved)", value), select.options.length - 1);
+  select.value = value || "";
 }
 
-const screenOf = (p) => (status.screens || []).find((s) => p.screen && s.device === p.screen);
-const numberOf = (s) => /(\d+)$/.exec(s.short)?.[1] ?? "";
-// Which piece of the stream a screen shows, when one stream is cut across several.
-function pieceOf(p) {
-  const c = p.crop;
-  if (!c || (c.w > 0.99 && c.h > 0.99)) return "";
-  const side = (at, size, first, last) => (size > 0.99 ? "" : at < 0.05 ? first : at + size > 0.95 ? last : "middle");
-  return [side(c.y, c.h, "top", "bottom"), side(c.x, c.w, "left", "right")].filter(Boolean).join(" ") + " part of ";
-}
+function buildCard(p) {
+  const card = document.createElement("div");
+  card.className = "card";
+  card.dataset.port = p.port;
+  card.innerHTML = `
+    <div class="card-head">
+      <h2><span class="dot"></span><span class="name"></span></h2>
+      <span class="port"></span>
+    </div>
+    <div class="live">
+      <div><span>Now playing:</span> <b class="cur-src">–</b></div>
+      <div><span>Screen:</span> <span class="cur-disp">–</span></div>
+    </div>
+    <div>
+      <label>NDI source</label>
+      <select class="src"></select>
+      <input type="text" class="src-other" placeholder="MACHINE (Stream name)" hidden>
+    </div>
+    <div class="row">
+      <span class="badge state" style="margin-right:auto"></span>
+      <button class="apply primary">Apply to this panel</button>
+    </div>`;
+  card.querySelector(".name").textContent = p.name;
+  card.querySelector(".port").textContent = "port " + p.port;
 
-// ---- the mosaic, with this PC's screens marked ----
-const SVG = "http://www.w3.org/2000/svg";
-const svg = (tag, attrs = {}, text = "") => {
-  const e = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v !== undefined && v !== "") e.setAttribute(k, v);
-  if (text) e.textContent = text;
-  return e;
-};
-// The piece of an output's frame that one display shows. The output turns its picture clockwise
-// by its rotation, so a piece of the picture is turned back to find it on the canvas.
-function pieceBox(o, part) {
-  const c = o.crop;
-  if (!part) return { x: c.x, y: c.y, w: c.w, h: c.h };
-  const w = 1 / part.cols, h = 1 / part.rows, u = ((part.index - 1) % part.cols) * w, v = Math.floor((part.index - 1) / part.cols) * h;
-  const [x, y, bw, bh] = o.rotation === 90 ? [v, 1 - u - w, h, w] : o.rotation === 180 ? [1 - u - w, 1 - v - h, w, h] : o.rotation === 270 ? [1 - v - h, u, h, w] : [u, v, w, h];
-  return { x: c.x + x * c.w, y: c.y + y * c.h, w: bw * c.w, h: bh * c.h };
-}
-
-function renderMosaic() {
-  const known = place?.canvas && status.panels.length;
-  $("mosaicWrap").hidden = !known;
-  if (!known) return;
-  const { width: cw, height: ch } = place.canvas, map = $("mosaicMap");
-  map.setAttribute("viewBox", `0 0 ${cw} ${ch}`);
-  const px = Math.max(cw / (map.clientWidth || 700), ch / (map.clientHeight || 1e9)); // canvas pixels in one pixel of the page
-  const byId = new Map(place.outputs.map((o) => [o.id, o]));
-  const mine = place.displays.filter((d) => byId.has(d.output)).map((d) => {
-    const o = byId.get(d.output), b = pieceBox(o, d.part);
-    const p = status.panels.find((x) => (x.index ?? status.panels.indexOf(x) + 1) === d.index);
-    return { d, o, b, p, turn: o.angle ? `rotate(${o.angle} ${o.crop.x + o.crop.w / 2} ${o.crop.y + o.crop.h / 2})` : "" };
-  });
-  const box = (b, turn, extra) => svg("rect", { x: b.x, y: b.y, width: b.w, height: b.h, transform: turn, ...extra });
-
-  pictureEl.setAttribute("width", cw);
-  pictureEl.setAttribute("height", ch);
-  // Everything but this PC's part is dimmed: a dark sheet with holes in it.
-  const mask = svg("mask", { id: "holes" });
-  mask.append(svg("rect", { width: cw, height: ch, fill: "#fff" }), ...mine.map((m) => box(m.b, m.turn, { fill: "#000" })));
-  const parts = [pictureEl, mask, svg("rect", { width: cw, height: ch, fill: "#0d0e10", opacity: ".66", mask: "url(#holes)" })];
-  const own = new Set(mine.map((m) => m.d.output));
-  for (const o of place.outputs) {
-    if (own.has(o.id)) continue;
-    const cx = o.crop.x + o.crop.w / 2, cy = o.crop.y + o.crop.h / 2, who = o.pcs.join(", ");
-    const frame = box(o.crop, o.angle ? `rotate(${o.angle} ${cx} ${cy})` : "", { class: "other" });
-    frame.append(svg("title", {}, `${o.name}${who ? ` · shown by ${who}` : " · not on any PC"}`));
-    parts.push(frame);
-    if (who && Math.min(o.crop.w, o.crop.h) / px > 26) parts.push(svg("text", { x: cx, y: cy, class: "other-name", "font-size": 11 * px }, who));
-  }
-  for (const { d, o, b, p, turn } of mine) {
-    const screen = p && screenOf(p), n = (screen && numberOf(screen)) || String(d.index), dot = p ? stateOf(p)[0] : "";
-    const frame = box(b, turn, { class: `mine ${dot === "warn" || dot === "bad" ? dot : ""}${p && picked === keyOf(p) ? " picked" : ""}` });
-    frame.append(svg("title", {}, `Screen ${n} · ${p ? p.name : o.name}`));
-    if (p) frame.onclick = () => pick(keyOf(p), true);
-    // The number stands upright in the middle of its piece, wherever the tilt takes that.
-    const a = (o.angle * Math.PI) / 180, ox = o.crop.x + o.crop.w / 2, oy = o.crop.y + o.crop.h / 2, dx = b.x + b.w / 2 - ox, dy = b.y + b.h / 2 - oy;
-    const x = ox + dx * Math.cos(a) - dy * Math.sin(a), y = oy + dx * Math.sin(a) + dy * Math.cos(a), r = Math.min(15 * px, Math.min(b.w, b.h) * .42);
-    parts.push(frame, svg("circle", { cx: x, cy: y, r, class: "badge" }), svg("text", { x, y, class: "badge-number", "font-size": r * 1.15 }, n));
-  }
-  map.replaceChildren(...parts);
-  const names = [...new Set(mine.map((m) => m.o.name))];
-  $("mosaicNote").textContent = names.length ? `This PC shows ${names.length > 3 ? `${mine.length} pieces of it` : names.join(", ")}` : "None of this PC's screens show part of it";
-}
-
-// The mosaic's picture, straight from the media server. It only draws previews while they're asked
-// for, so this asks now and then, and not while nobody is looking.
-const pictureEl = svg("image", { preserveAspectRatio: "none" }); // kept, or each redraw would load it again
-async function refreshPicture() {
-  if (!place?.canvas || !server?.running || document.hidden) return;
-  const url = `${server.editor_url}api/preview/canvas.jpg?canvas=${encodeURIComponent(place.id)}&t=`;
-  for (let i = 0; i < 6; i++) { // the first asks only start the preview
-    const next = new Image();
-    next.src = url + Date.now();
-    if (await next.decode().then(() => true, () => false)) {
-      pictureEl.setAttribute("href", next.src);
-      return;
-    }
-    await new Promise((r) => setTimeout(r, 400));
-  }
-}
-async function refreshPlace() {
-  try { place = await api("/api/mosaic/place"); } catch (e) { return; }
-  if (status) renderMosaic();
-}
-
-function pick(key, scroll) {
-  picked = picked === key ? null : key;
-  render();
-  if (scroll && picked) document.querySelector(`.screen[data-key="${key}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-}
-
-function renderMap() {
-  const list = status.panels;
-  let tiles = (status.screens || []).map((s) => ({ s, p: list.find((p) => p.screen === s.device), x: s.x, y: s.y, w: s.width, h: s.height }));
-  const placed = new Set(tiles.map((t) => t.p).filter(Boolean));
-  if (!placed.size && !tiles.length) { // no screen information: in columns
-    const cols = status.layout_columns || 2;
-    tiles = list.map((p, i) => ({ p, x: (i % cols) * 16, y: Math.floor(i / cols) * 9, w: 16, h: 9 }));
-  }
-  $("mapWrap").hidden = !tiles.length;
-  if (!tiles.length) return;
-  const x0 = Math.min(...tiles.map((t) => t.x)), y0 = Math.min(...tiles.map((t) => t.y));
-  const w = Math.max(...tiles.map((t) => t.x + t.w)) - x0, h = Math.max(...tiles.map((t) => t.y + t.h)) - y0;
-  const map = $("map");
-  map.style.aspectRatio = `${w} / ${h}`;
-  map.style.maxWidth = `min(640px, calc(28vh * ${w / h}))`;
-  map.replaceChildren(...tiles.map(({ s, p, x, y, w: tw, h: th }) => {
-    const [dot, words] = p ? stateOf(p) : ["", "not used"];
-    const t = el("div", `tile${p ? "" : " unused"}${dot === "warn" || dot === "bad" ? " " + dot : ""}${p && keyOf(p) === picked ? " picked" : ""}`);
-    Object.assign(t.style, { left: `calc(${((x - x0) / w) * 100}% + 2px)`, top: `calc(${((y - y0) / h) * 100}% + 2px)`, width: `calc(${(tw / w) * 100}% - 4px)`, height: `calc(${(th / h) * 100}% - 4px)` });
-    t.append(el("span", "number", s ? numberOf(s) : String(p.index ?? "")));
-    const name = el("span", "name");
-    if (p) name.append(el("span", "dot " + dot));
-    name.append(el("span", "cut", p ? p.name : "Not used"));
-    t.append(name);
-    if (p) t.append(el("small", "cut", words));
-    if (p) {
-      t.tabIndex = 0;
-      t.setAttribute("role", "button");
-      t.onclick = () => pick(keyOf(p), true);
-      t.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(keyOf(p), true); } };
-    }
-    return t;
-  }));
-}
-
-function buildRow(p) {
-  const row = el("div", "screen");
-  row.dataset.key = keyOf(p);
-  row.dataset.port = p.port;
-  row.innerHTML = `
-    <div class="who"><span class="dot"></span><span class="cut name"></span></div>
-    <div class="source"><div class="cut shows"></div>
-      <select class="src" aria-label="NDI source"></select>
-      <input type="text" class="src-other" aria-label="NDI source name" placeholder="MACHINE (Stream name)" hidden></div>
-    <div class="where muted"></div>
-    <div class="state"><small class="words"></small><button class="apply">Apply</button></div>`;
-  const mark = () => { dirty.add(p.port); row.classList.add("dirty"); row.querySelector(".apply").classList.add("primary"); };
-  const sel = row.querySelector(".src"), other = row.querySelector(".src-other");
+  const mark = () => { dirty.add(p.port); card.classList.add("dirty"); };
+  const sel = card.querySelector(".src");
+  const other = card.querySelector(".src-other");
   sel.addEventListener("change", () => { other.hidden = sel.value !== OTHER; if (!other.hidden) other.focus(); mark(); });
   other.addEventListener("input", mark);
-  row.querySelector(".apply").addEventListener("click", () => applyPanels([p.port]));
-  return row;
+  card.querySelector(".apply").addEventListener("click", () => applyPanels([p.port]));
+  return card;
 }
 
-// Everything known: discovered sources plus whatever any screen is playing or has saved.
+function readCard(card) {
+  const sel = card.querySelector(".src");
+  const value = sel.value === OTHER ? card.querySelector(".src-other").value.trim() : sel.value;
+  return { port: Number(card.dataset.port), ndi_source: value };
+}
+
+// Everything known: discovered sources plus whatever any panel is playing or has saved.
 function allSources() {
   const names = new Set(sources);
   for (const p of status?.panels || []) {
@@ -535,307 +238,236 @@ function allSources() {
   return [...names].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
 }
 
-function renderScreens() {
-  const list = $("screens"), names = allSources(), choose = !managed() && !ours();
-  $("main").classList.toggle("setup", choose);
-  // The list can change (endpoint mode); drop the rows of screens that are gone.
-  const keys = new Set(status.panels.map(keyOf));
-  for (const r of [...list.children]) if (!keys.has(r.dataset.key)) r.remove();
-  for (const p of status.panels) {
-    let row = list.querySelector(`[data-key="${keyOf(p)}"]`);
-    if (!row) { row = buildRow(p); list.append(row); }
-    const [dot, words] = stateOf(p), screen = screenOf(p);
-    row.classList.toggle("picked", picked === keyOf(p));
-    row.querySelector(".dot").className = "dot " + dot;
-    row.querySelector(".name").textContent = p.name;
-    row.querySelector(".words").textContent = words;
-    row.querySelector(".words").className = "words " + (dot === "on" ? "" : dot);
-    const where = row.querySelector(".where");
-    where.textContent = screen
-      ? `Screen ${numberOf(screen)}${screen.edid?.name ? ` · ${screen.edid.name}` : ""} · ${screen.width}×${screen.height}${screen.hz ? ` at ${screen.hz} Hz` : ""}`
-      : p.screen ? `${p.screen.replace("\\\\.\\", "")} · not connected` : "no screen yet";
-    where.classList.toggle("warn", !screen && !!p.screen && !!status.screens?.length);
-    const shows = row.querySelector(".shows"), sel = row.querySelector(".src"), other = row.querySelector(".src-other");
-    shows.hidden = choose;
-    sel.hidden = row.querySelector(".apply").hidden = !choose;
-    if (!choose) {
-      other.hidden = true;
-      shows.textContent = p.ndi_source ? pieceOf(p) + streamName(p.ndi_source) : "nothing";
-      shows.title = p.ndi_source || "";
-      if (streamPc(p.ndi_source)) shows.append(el("small", "", "  from " + streamPc(p.ndi_source)));
-      continue;
-    }
-    // The choices stay current; only the chosen one depends on unsaved edits. Nothing saved yet:
-    // what the screen is playing, so the list says what's really there.
-    const isDirty = dirty.has(p.port), key = JSON.stringify(names);
-    const wanted = isDirty ? sel.value : p.ndi_source || p.current_source || "";
-    if ((sel.dataset.key !== key || (!isDirty && sel.value !== wanted)) && !(isDirty && sel.value === OTHER) && document.activeElement !== sel) {
-      sel.replaceChildren(new Option("Choose a source…", ""), ...names.map((n) => new Option(n, n)), new Option("Other (type its name)…", OTHER));
-      sel.value = wanted;
-      sel.dataset.key = key;
-      other.hidden = true;
-    }
-  }
-  const good = status.panels.filter((p) => stateOf(p)[0] === "on").length, off = status.panels.filter((p) => stateOf(p)[0] === "").length;
-  const troubled = status.panels.length - good - off;
-  $("summary").textContent = !status.panels.length ? "None yet. Choose this PC's screens in the Mosaic editor, under Endpoints."
-    : troubled ? `${troubled} of ${status.panels.length} need a look`
-    : off ? `${good} playing, ${off} not`
-    : status.panels.length === 1 ? "playing" : `all ${good} playing`;
-  $("summary").className = troubled ? "warn" : "";
-}
-
 function renderStreams() {
+  const list = $("streams");
   const names = allSources();
-  $("streamCount").textContent = names.length || "";
+  $("streamCount").textContent = names.length;
   if (!names.length) {
-    $("streams").replaceChildren(el("small", sourcesError ? "warn" : "", sourcesError ? `The search failed: ${sourcesError}` : "None found yet. The media server has to be on, and on the same network as this PC."));
+    list.innerHTML = '<span class="muted">No NDI streams found yet. Check that Resolume is outputting NDI and this PC is on the same network.</span>';
     return;
   }
-  $("streams").replaceChildren(...names.map((name) => {
-    const on = status.panels.filter((p) => p.current_source === name).map((p) => p.name);
-    const row = el("div", sources.includes(name) || on.length ? "" : "away");
-    row.append(el("span", "", streamName(name)));
-    row.title = name;
-    if (on.length) row.append(el("small", "", on.length > 1 ? `on ${on.length} screens` : "on a screen"));
-    else if (!sources.includes(name)) row.append(el("small", "", "not found"));
-    return row;
+  list.replaceChildren(...names.map((name) => {
+    const chip = document.createElement("div");
+    chip.className = "stream";
+    const onPanels = (status?.panels || []).filter((p) => p.current_source === name).map((p) => p.name);
+    const offline = !sources.includes(name);
+    chip.innerHTML = `<b></b><span></span>`;
+    chip.querySelector("b").textContent = name;
+    chip.querySelector("span").textContent = onPanels.length ? "on " + onPanels.join(", ") : offline ? "not currently discovered" : "available";
+    if (onPanels.length) chip.classList.add("live");
+    if (offline) chip.classList.add("offline");
+    return chip;
   }));
 }
 
 function render() {
-  if (!status) return;
-  const mosaic = ours();
-  // With no media server chosen there's none to miss.
-  const ep = { ...status.endpoint, error: server && !server.remote && !server.running ? null : status.endpoint?.error };
-  const name = ep.name || status.hostname;
-  $("pcName").textContent = name;
-  document.title = name + " · Screen PC";
-  $("phase").textContent = paused() ? "stopped for remote support" : status.phase;
-  $("phaseDot").className = "dot " + (status.phase === "running" ? "on" : "warn");
-  $("paused").hidden = !paused();
-  $("paused").textContent = `Stopped for remote support: the player stays closed so this PC can be worked on. It starts again by itself (${/\d+ min/.exec(status.phase)?.[0] ?? "soon"} left), or now from the Mosaic editor, under Endpoints.`;
-  $("notSetUp").hidden = ep.managed || !!ep.error || !server?.running;
-  $("notSetUp").textContent = `This PC isn't set up on the media server yet. In the Mosaic editor, open Endpoints and press Set up beside ${status.hostname}.`;
-  $("exeMissing").hidden = mosaic || !status.processes_managed || !!status.exe_path;
-  $("exeRoots").textContent = (status.exe_search_roots || []).join(", ") || "Program Files";
+  const grid = $("grid");
+  grid.style.setProperty("--cols", status.layout_columns || 2);
+  // The panel list can change (endpoint mode); drop cards of panels that are gone.
+  const ports = new Set(status.panels.map((p) => String(p.port)));
+  for (const c of grid.querySelectorAll(".card")) if (!ports.has(c.dataset.port)) c.remove();
+  const managed = !!status.endpoint?.managed;
+  for (const p of status.panels) {
+    let card = grid.querySelector(`.card[data-port="${p.port}"]`);
+    if (!card) { card = buildCard(p); grid.appendChild(card); }
+    card.querySelector(".name").textContent = p.name;
+    card.querySelector(".src").disabled = managed;
+    card.querySelector(".apply").hidden = managed;
+    card.querySelector(".dot").classList.toggle("on", p.reachable);
+    card.querySelector(".cur-src").textContent = p.reachable ? (p.current_source || "(none)") : "offline";
+    const screen = (status.screens || []).find((s) => s.device === p.screen);
+    card.querySelector(".cur-disp").textContent = screen
+      ? `${screen.short}  ${screen.width}×${screen.height} at ${screen.x},${screen.y}${status.fullscreen ? "  (full screen)" : ""}`
+      : p.screen || (p.reachable ? "not assigned yet" : "–");
+    const badge = card.querySelector(".state");
+    const matches = p.reachable && p.ndi_source && p.current_source === p.ndi_source;
+    badge.className = "badge state " + (matches ? "match" : p.ndi_source ? "mismatch" : "");
+    badge.textContent = !p.ndi_source ? "not assigned" : matches ? "matches saved" : "differs from saved";
 
-  $("host").textContent = status.hostname;
-  $("endpoint").textContent = ep.managed ? ep.name : ep.error ? "media server not answering" : "not set up";
-  $("endpoint").className = ep.error && !ep.managed ? "warn" : "";
-  $("endpoint").title = ep.error || "Set in the Mosaic editor, under Endpoints";
-  $("player").textContent = mosaic ? "Mosaic Receiver" : "NDI Studio Monitor";
-  $("monitorsRow").hidden = mosaic || !status.processes_managed;
-  $("monitors").textContent = `${status.process_count ?? "?"} of ${status.panels.length}`;
-  $("monitors").className = status.process_count >= status.panels.length ? "" : "warn";
-  $("lastCheck").textContent = status.last_check || "not yet";
-  $("version").textContent = status.version || "unknown";
-
-  $("btnRestart").hidden = !mosaic && !status.processes_managed;
-  $("btnRestart").disabled = paused();
-  $("btnRestart").textContent = mosaic ? "Restart player" : "Restart monitors";
-  $("btnApplyAll").hidden = managed() || mosaic;
-  $("studio").hidden = mosaic; // the Mosaic Receiver takes its screens from the media server
-  $("enforce").checked = !!status.enforce_mapping;
-  $("btnAssign").hidden = managed() || mosaic;
-
-  renderMosaic();
-  renderMap();
-  renderScreens();
-  renderStreams();
-}
-
-function renderServer() {
-  const m = server;
-  if (!m) return;
-  $("serverDot").className = "dot " + (m.running ? "on" : m.enabled || m.remote ? "bad" : "");
-  $("editor").hidden = !m.running;
-  $("editor").href = m.editor_url;
-  $("engineToggle").hidden = !!m.remote;
-  $("engineEnabled").checked = m.enabled;
-  if (document.activeElement !== $("serverHost")) $("serverHost").value = m.remote || "";
-  $("btnAssign").disabled = !m.running;
-  $("btnEngineRestart").hidden = !m.exe || !m.enabled || !!m.remote;
-  for (const id of ["serverFpsRow", "serverLayoutRow", "serverNdiRow"]) $(id).hidden = !m.running;
-  $("serverAway").hidden = !m.remote || m.running;
-  $("serverAway").textContent = `The media server (${m.remote}) isn't answering. Check that it's on, and that port 8090 is open in its firewall. The screens keep showing any stream that still arrives.`;
-  $("serverInfo").textContent = m.running ? "" : m.remote ? "Not answering"
-    : !m.exe ? "Not on this PC. Type the media server's name or address."
-    : !m.enabled ? "Turned off" : "Starting… If this stays, see logs/mosaic-engine.log";
-  $("serverInfo").hidden = m.running;
-  if (!m.running) return;
-  const low = m.render_fps != null && m.target_fps && m.render_fps < m.target_fps * 0.97;
-  $("serverFps").textContent = `${m.render_fps == null ? "?" : m.render_fps.toFixed(1)} of ${m.target_fps} fps`;
-  $("serverFps").className = low ? "warn" : "";
-  $("serverLayout").textContent = `${m.layout} · ${m.outputs.length} output${m.outputs.length === 1 ? "" : "s"}`;
-  $("serverNdi").textContent = m.ndi === "unavailable" ? "not available" : "on";
-  $("serverNdi").className = m.ndi === "unavailable" ? "warn" : "";
-}
-
-function renderDiagnostics() {
-  const g = diagnostics?.gpu;
-  $("gpu").hidden = !g;
-  if (g) {
-    $("gpuErrorRow").hidden = !g.error;
-    $("gpuError").textContent = g.error || "";
-    for (const id of ["gpuUse", "gpuTemp", "gpuMemory"]) $(id).parentElement.hidden = !!g.error;
-    if (!g.error) {
-      $("gpuUse").textContent = `${g.util}% now · ${g.utilMax60}% highest`;
-      $("gpuUse").className = g.utilMax60 >= 95 ? "warn" : "";
-      $("gpuTemp").textContent = `${g.tempC} °C`;
-      $("gpuTemp").className = g.tempC >= 85 ? "warn" : "";
-      $("gpuMemory").textContent = `${(g.memUsedMB / 1024).toFixed(1)} of ${(g.memTotalMB / 1024).toFixed(1)} GB`;
+    // Always keep the option list current; only the selected value depends on unsaved edits.
+    const sel = card.querySelector(".src");
+    const srcOpts = allSources().map((s) => ({ value: s, label: s }));
+    const key = JSON.stringify(srcOpts.map((o) => o.value));
+    const isDirty = dirty.has(p.port);
+    // Nothing saved yet: show what the panel is playing so the dropdown reflects reality.
+    const wanted = isDirty ? sel.value : (p.ndi_source || p.current_source || "");
+    const typingOther = isDirty && sel.value === OTHER;
+    const stale = sel.dataset.key !== key || (!isDirty && sel.value !== wanted);
+    if (stale && !typingOther && document.activeElement !== sel) {
+      fillSelect(sel, srcOpts, wanted, "— choose a source —");
+      sel.dataset.key = key;
+      card.querySelector(".src-other").hidden = true;
     }
-    $("gpuSlowRow").hidden = !g.throttle600?.length;
-    $("gpuSlow").textContent = g.throttle600?.length ? `${g.throttle600.join(", ")} · ${g.throttledPct600}% of the time` : "";
-    $("gpuSlow").className = "warn";
-    const hour = Date.now() / 1000 - 3600;
-    const errors = (diagnostics.driverEvents || []).length, changes = (diagnostics.screenChanges || []).filter((c) => c.t > hour).length;
-    $("driverHour").textContent = diagnostics.driverEventsError ? "can't read the Windows event log"
-      : [errors && `${errors} driver error${errors === 1 ? "" : "s"}`, changes && `${changes} screen change${changes === 1 ? "" : "s"}`].filter(Boolean).join(" · ") || "no driver errors";
-    $("driverHour").className = errors || changes ? "warn" : "";
   }
-}
-
-function renderLog() {
-  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.tab === tab);
-  let lines, none;
-  if (tab === "activity") {
-    lines = activity.slice().reverse().map((l) => [l.time, l.message, l.level]);
-    none = "Nothing yet.";
-  } else if (tab === "player") {
-    lines = (diagnostics?.receiverLog || []).slice().reverse().map((l) => ["", l, ""]);
-    none = status && !ours() ? "Only the Mosaic Receiver writes one." : "The player hasn't written anything yet.";
-  } else {
-    lines = [...(diagnostics?.driverEvents24h || []).map((e) => [e.at, `${e.source} ${e.id}: ${e.message}`, "WARNING"]),
-             ...(diagnostics?.screenChanges || []).map((c) => [c.at, `Screens changed: ${c.change}`, ""])]
-      .sort((a, b) => String(b[0]).localeCompare(String(a[0]))).map(([at, text, level]) => [String(at).replace("T", " ").slice(0, 19), text, level]);
-    none = diagnostics?.driverEventsError ? "Can't read the Windows event log." : "No driver errors or screen changes.";
-  }
-  const box = $("log");
-  const text = JSON.stringify([tab, lines]);
-  if (box.dataset.text === text) return; // nothing new: a selection or the scroll position stays
-  box.dataset.text = text;
-  if (!lines.length) return box.replaceChildren(el("small", "", none));
-  box.replaceChildren(...lines.map(([time, message, level]) => {
-    const row = el("div", level);
-    if (time) row.append(el("time", "", time)); else row.style.gridTemplateColumns = "1fr";
-    row.append(el("span", "", message));
-    return row;
-  }));
+  renderStreams();
 }
 
 async function refreshStatus() {
   try {
     status = await api("/api/status");
-    lastAnswer = new Date();
-    $("offline").hidden = true;
-    $("main").style.opacity = "";
+    $("phase").textContent = status.phase;
+    $("procWrap").hidden = !status.processes_managed || status.player === "mosaic";
+    const expected = status.panels.length;
+    $("procs").textContent = status.process_count == null ? "?" : `${status.process_count}/${expected}`;
+    $("procs").style.color = status.process_count >= expected ? "var(--ok)" : "var(--warn)";
+    $("lastCheck").textContent = status.last_check || "pending";
+    $("enforce").checked = !!status.enforce_mapping;
+    $("btnRestart").hidden = !status.processes_managed;
+    $("exeBanner").hidden = !status.processes_managed || !!status.exe_path;
+    $("exeRoots").textContent = (status.exe_search_roots || []).join(", ") || "Program Files";
+    const ep = status.endpoint || {};
+    $("endpoint").textContent = ep.managed ? `${ep.name} (set in the mosaic editor${status.player === "mosaic" ? ", Mosaic Receiver" : ""})` : ep.error ? "engine not reachable" : `not set up (PC name ${status.hostname})`;
+    $("endpoint").style.color = ep.managed ? "var(--ok)" : ep.error ? "var(--warn)" : "inherit";
+    $("endpoint").title = ep.error || "";
+    $("btnApplyAll").hidden = !!ep.managed;
+    $("btnAssign").hidden = !!ep.managed;
     render();
   } catch (e) {
-    $("phase").textContent = "not answering";
-    $("phaseDot").className = "dot bad";
-    $("offline").hidden = false;
-    $("offline").textContent = `This PC isn't answering.${lastAnswer ? ` What's below is from ${lastAnswer.toLocaleTimeString()}.` : ""} It may be restarting or off; this page picks up again by itself.`;
+    $("phase").textContent = "unreachable";
   }
 }
-async function refreshSources() {
-  try { sources = (await api("/api/sources")).sources; sourcesError = ""; }
-  catch (e) { sourcesError = e.message; }
-  if (status) render();
+
+async function refreshSources(announce) {
+  try {
+    sources = (await api("/api/sources")).sources;
+    $("srcCount").textContent = sources.length;
+    if (announce) toast(`Found ${sources.length} NDI source(s)`);
+  } catch (e) {
+    $("srcCount").textContent = "error";
+    if (announce) toast("Source discovery failed: " + e.message);
+  }
 }
-async function refreshServer() {
-  try { server = await api("/api/mosaic"); } catch (e) { return; }
-  renderServer();
-  render();
+
+async function refreshMosaic() {
+  let m;
+  try { m = await api("/api/mosaic"); } catch (e) { return; }
+  $("mosaic").hidden = false;
+  $("mosaicEnabled").checked = m.enabled;
+  $("mosaicEnabled").parentElement.hidden = !!m.remote;
+  if (document.activeElement !== $("mosaicHost")) $("mosaicHost").value = m.remote || "";
+  $("mosaicDot").classList.toggle("on", m.running);
+  $("mosaicEditor").href = m.editor_url;
+  $("mosaicEditor").hidden = !m.running;
+  $("btnAssign").disabled = !m.running;
+  $("btnMosaicRestart").hidden = !m.exe || !m.enabled || !!m.remote;
+  const info = $("mosaicInfo");
+  if (m.remote && !m.running) {
+    info.textContent = `Engine on ${m.remote} isn't answering (is it running, and is port 8090 open in its firewall?)`;
+  } else if (m.remote) {
+    info.textContent = "";
+  } else if (!m.exe) {
+    info.textContent = "Not built yet: build mosaic-engine (see mosaic-engine/docs/WINDOWS.md) and it starts automatically.";
+  } else if (!m.enabled) {
+    info.textContent = "Turned off.";
+  } else if (!m.running) {
+    info.textContent = "Starting… (if this persists, see logs/mosaic-engine.log)";
+  } else {
+    const fps = m.render_fps == null ? "?" : m.render_fps.toFixed(1);
+    const low = m.render_fps != null && m.target_fps && m.render_fps < m.target_fps * 0.97;
+    info.innerHTML = `<b style="color:${low ? "var(--warn)" : "inherit"}">${fps}/${m.target_fps} fps</b> · layout <b></b> · ${m.outputs.length} output(s) · NDI <span></span>`;
+    info.querySelector("b:nth-of-type(2)").textContent = m.layout;
+    info.querySelector("span").textContent = m.ndi === "unavailable" ? "unavailable (built without the SDK)" : "on";
+  }
+  if (m.remote && m.running) {
+    const fps = m.render_fps == null ? "?" : m.render_fps.toFixed(1);
+    info.innerHTML = `On <b></b> · <b>${fps}/${m.target_fps} fps</b> · layout <b></b> · ${m.outputs.length} output(s)`;
+    info.querySelector("b").textContent = m.remote;
+    info.querySelector("b:nth-of-type(3)").textContent = m.layout;
+  }
 }
+
 async function refreshLog() {
-  await Promise.all([
-    api("/api/log").then((r) => (activity = r.log)).catch(() => {}),
-    api("/api/diagnostics").then((r) => (diagnostics = r)).catch(() => {}),
-  ]);
-  renderDiagnostics();
-  renderLog();
+  const { log } = await api("/api/log");
+  const box = $("log");
+  box.replaceChildren(...log.slice().reverse().map((l) => {
+    const div = document.createElement("div");
+    div.className = l.level;
+    div.textContent = `${l.time}  ${l.message}`;
+    return div;
+  }));
 }
-const soon = (ms = 600) => setTimeout(() => { refreshStatus(); refreshLog(); }, ms);
-// Again after each answer, not on a fixed beat: a slow PC doesn't get more and more requests at once.
-const repeat = async (fn, ms) => { await fn(); setTimeout(() => repeat(fn, ms), ms); };
 
 function reportResults(results) {
   const failed = results.filter((r) => !r.ok);
-  toast(failed.length ? failed.map((r) => r.message).join(" · ") : `Applied to ${results.length} screen${results.length === 1 ? "" : "s"}`, failed.length ? 7000 : 3500);
-}
-// A button's work: off while it runs, and says what went wrong.
-function press(id, work) {
-  $(id).onclick = async () => {
-    $(id).disabled = true;
-    try { await work(); } catch (e) { toast(e.message, 7000); }
-    $(id).disabled = false;
-    soon();
-  };
+  toast(failed.length ? failed.map((r) => r.message).join(" · ") : `Applied to ${results.length} panel(s)`, failed.length ? 7000 : 3500);
 }
 
 async function applyPanels(ports) {
-  const rows = [...document.querySelectorAll(".screen")].filter((r) => ports.includes(Number(r.dataset.port)));
-  const panels = rows.map((r) => {
-    const value = r.querySelector(".src").value;
-    return { port: Number(r.dataset.port), ndi_source: value === OTHER ? r.querySelector(".src-other").value.trim() : value };
-  });
+  const cards = [...document.querySelectorAll(".card")].filter((c) => ports.includes(Number(c.dataset.port)));
+  const panels = cards.map(readCard);
   try {
-    const { results } = await api("/api/apply", { panels });
+    const { results } = await api("/api/apply", { method: "POST", body: { panels } });
     ports.forEach((p) => dirty.delete(p));
-    rows.forEach((r) => { r.classList.remove("dirty"); r.querySelector(".apply").classList.remove("primary"); });
+    cards.forEach((c) => c.classList.remove("dirty"));
     reportResults(results);
   } catch (e) {
-    toast("Couldn't apply: " + e.message, 7000);
+    toast("Apply failed: " + e.message, 7000);
   }
-  soon();
+  setTimeout(() => { refreshStatus(); refreshLog(); }, 600);
 }
 
-$("askNo").onclick = () => $("ask").close("");
-$("askYes").onclick = () => $("ask").close("yes");
-press("btnApplyAll", () => applyPanels(status.panels.map((p) => p.port)));
-press("btnReapply", async () => reportResults((await api("/api/reapply", {})).results));
-press("btnSnap", async () => reportResults((await api("/api/snap", {})).results));
-press("btnRestart", async () => {
-  const what = ours() ? "the player" : "every Studio Monitor";
-  if (!(await ask(`Restart ${what}?`, "This PC's screens go black for a few seconds.", "Restart", true))) return;
-  await api("/api/restart", {});
-  toast("Restarting…");
-});
-press("btnAssign", async () => {
-  if (!(await ask("Show Mosaic's outputs on the panels?", "Panel 1 shows the first output, panel 2 the second, and so on. This replaces the saved sources.", "Show them"))) return;
-  reportResults((await api("/api/mosaic/assign", {})).results);
-});
-press("btnEngineRestart", async () => {
-  if (!(await ask("Restart the engine?", "Every screen it feeds loses its picture for a few seconds.", "Restart", true))) return;
-  await api("/api/mosaic/restart", {});
-  toast("Restarting the engine…");
-});
-press("btnExe", async () => {
-  await api("/api/settings", { exe_path: $("exeInput").value });
-  toast("Saved. Missing monitors start within 15 seconds.");
-});
-press("btnServerHost", async () => {
-  const host = $("serverHost").value.trim();
-  await api("/api/settings", { mosaic_host: host });
-  toast(host ? `Using the media server ${host}` : "Using the engine on this PC");
-  $("serverHost").blur();
-  setTimeout(refreshServer, 1500);
-});
-press("btnSources", async () => { await refreshSources(); toast(sourcesError ? `The search failed: ${sourcesError}` : `Found ${sources.length} stream${sources.length === 1 ? "" : "s"}`); });
-press("btnLog", refreshLog);
-$("serverHost").onkeydown = (e) => { if (e.key === "Enter") $("btnServerHost").click(); };
-$("enforce").onchange = (e) => api("/api/settings", { enforce_mapping: e.target.checked }).catch((err) => toast(err.message));
-$("engineEnabled").onchange = (e) => api("/api/settings", { mosaic_enabled: e.target.checked }).catch((err) => toast(err.message)).then(() => setTimeout(refreshServer, 1500));
-$("tabs").onclick = (e) => { if (e.target.dataset.tab) { tab = e.target.dataset.tab; renderLog(); $("log").scrollTop = 0; } };
+$("btnApplyAll").onclick = () => applyPanels(status.panels.map((p) => p.port));
+$("btnSources").onclick = async () => { await refreshSources(true); render(); };
+$("btnReapply").onclick = async () => {
+  try { reportResults((await api("/api/reapply", { method: "POST" })).results); }
+  catch (e) { toast(e.message); }
+  refreshStatus(); refreshLog();
+};
+$("btnSnap").onclick = async () => {
+  try { reportResults((await api("/api/snap", { method: "POST" })).results); }
+  catch (e) { toast(e.message); }
+  refreshStatus(); refreshLog();
+};
+$("btnRestart").onclick = async () => {
+  if (!confirm("Kill and relaunch all Studio Monitor instances? The wall will go black for a few seconds.")) return;
+  try { await api("/api/restart", { method: "POST" }); toast("Restarting monitors…"); }
+  catch (e) { toast(e.message); }
+};
+$("enforce").onchange = (e) => api("/api/settings", { method: "POST", body: { enforce_mapping: e.target.checked } });
+$("btnLog").onclick = refreshLog;
+$("mosaicEnabled").onchange = async (e) => {
+  try { await api("/api/settings", { method: "POST", body: { mosaic_enabled: e.target.checked } }); }
+  catch (err) { toast(err.message); }
+  setTimeout(refreshMosaic, 1500);
+};
+$("btnMosaicHost").onclick = async () => {
+  try {
+    await api("/api/settings", { method: "POST", body: { mosaic_host: $("mosaicHost").value } });
+    toast($("mosaicHost").value.trim() ? "Using the engine on " + $("mosaicHost").value.trim() : "Using the engine on this PC");
+  } catch (err) { toast(err.message); }
+  $("mosaicHost").blur();
+  setTimeout(refreshMosaic, 1500);
+};
+$("mosaicHost").onkeydown = (e) => { if (e.key === "Enter") $("btnMosaicHost").click(); };
+$("btnAssign").onclick = async () => {
+  if (!confirm("Point each panel at the matching mosaic output (panel 1 → output 1, …)?")) return;
+  try { reportResults((await api("/api/mosaic/assign", { method: "POST" })).results); }
+  catch (e) { toast("Assign failed: " + e.message, 7000); }
+  setTimeout(() => { refreshStatus(); refreshLog(); }, 600);
+};
+$("btnMosaicRestart").onclick = async () => {
+  if (!confirm("Restart the mosaic engine? Its streams drop for a few seconds.")) return;
+  try { await api("/api/mosaic/restart", { method: "POST" }); toast("Restarting the engine…"); }
+  catch (e) { toast(e.message); }
+};
+$("btnExe").onclick = async () => {
+  try {
+    await api("/api/settings", { method: "POST", body: { exe_path: $("exeInput").value } });
+    toast("Saved. Missing monitors will start within 15 seconds.");
+    refreshStatus(); refreshLog();
+  } catch (e) { toast(e.message, 7000); }
+};
 
-repeat(refreshStatus, 5000);
-repeat(refreshServer, 5000);
-repeat(refreshPlace, 5000).then(() => refreshServer()).then(() => repeat(refreshPicture, 10000));
-new ResizeObserver(() => status && renderMosaic()).observe($("mosaicWrap"));
-repeat(refreshSources, 10000);
-repeat(refreshLog, 10000);
+(async () => {
+  await refreshSources(false);
+  await refreshStatus();
+  refreshLog();
+  refreshMosaic();
+  setInterval(refreshMosaic, 5000);
+  setInterval(refreshStatus, 5000);
+  setInterval(refreshLog, 10000);
+  setInterval(() => refreshSources(false).then(() => status && render()), 10000);
+})();
 </script>
 </body>
 </html>

@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
 import { api, NEUTRAL_COLOR, type ColorAdjust, type DisplayMode, type GpuInfo, type Layout, type Output, type Rect } from "./api";
-import { COLORS } from "./CanvasEditor";
-import { Icon } from "./Icons";
-import { LivePreview } from "./LivePreview";
 
 // One colour-correction slider: commits when released (each change re-renders the output).
 function ColorSlider({ label, value, min, max, step, onCommit }: { label: string; value: number; min: number; max: number; step: number; onCommit: (v: number) => void }) {
@@ -10,8 +7,10 @@ function ColorSlider({ label, value, min, max, step, onCommit }: { label: string
   useEffect(() => setV(value), [value]);
   const commit = () => v !== value && onCommit(v);
   return (
-    <label className="color-slider" title="Double-click to reset">
-      <span>{label}</span>
+    <label className="field wide color-slider">
+      <span>
+        {label} <b>{v.toFixed(2)}</b>
+      </span>
       <input
         type="range"
         min={min}
@@ -23,10 +22,11 @@ function ColorSlider({ label, value, min, max, step, onCommit }: { label: string
         onKeyUp={commit}
         onDoubleClick={() => onCommit((NEUTRAL_COLOR as unknown as Record<string, number>)[label.toLowerCase()] ?? v)}
       />
-      <output>{v.toFixed(2)}</output>
     </label>
   );
 }
+import { LivePreview } from "./LivePreview";
+
 const RESOLUTIONS: [string, number, number][] = [
   ["1920 × 1080", 1920, 1080],
   ["3840 × 2160", 3840, 2160],
@@ -42,14 +42,12 @@ export function NumberField({
   onCommit,
   min = 0,
   decimals = 0,
-  wide = false,
 }: {
   label: string;
   value: number;
   onCommit: (v: number) => void;
   min?: number;
   decimals?: number;
-  wide?: boolean; // a row of its own, for a long label; otherwise the label sits inside the box
 }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
@@ -60,8 +58,8 @@ export function NumberField({
     else setText(String(value));
   };
   return (
-    <label className={wide ? "field wide" : "field"}>
-      {label && <span>{label}</span>}
+    <label className="field">
+      <span>{label}</span>
       <input
         type="number"
         value={text}
@@ -128,33 +126,27 @@ export function Inspector({
   return (
     <div className="inspector">
       <div className="inspector-head">
-        <h2>
-          <span className="swatch" style={{ background: COLORS[layout.outputs.findIndex((o) => o.id === output.id) % COLORS.length] }} />
-          <span>{output.name}</span>
-        </h2>
+        <h2>{output.name}</h2>
         <label className="toggle">
           <input type="checkbox" checked={output.enabled} onChange={(e) => onPatch({ enabled: e.target.checked })} />
-          Enabled
+          enabled
         </label>
       </div>
 
+      <small className="muted">{shownOn.length ? `Shown on ${shownOn.join(", ")}` : "Not on any endpoint display yet"}</small>
       <LivePreview target={output.id} className="output-preview" />
-      <div className="line">
-        <small className="muted">{shownOn.length ? `Shown on ${shownOn.join(", ")}` : "Not on an endpoint yet"}</small>
-        {onBezel && (
-          <button onClick={onBezel} title="Select all displays of this group and correct for their bezels">
-            Bezel correction
-          </button>
-        )}
-        {onMakeGroup && (
-          <button onClick={onMakeGroup} title="So a control system can choose what this one screen shows. The output stays exactly as it is: its stream name, size, tilt and its place on a receiving PC.">
-            Make its own group
-          </button>
-        )}
-      </div>
+      {onBezel && (
+        <button onClick={onBezel} title="Select all displays of this group and correct for their bezels">
+          Bezel correction for its group…
+        </button>
+      )}
+      {onMakeGroup && (
+        <button onClick={onMakeGroup} title="So a control system can choose what this one screen shows. The output stays exactly as it is: its stream name, size, tilt and its place on a receiving PC.">
+          Make it its own group
+        </button>
+      )}
 
       <div className="group">
-        <h3>Output</h3>
         <TextField label="Name" value={output.name} onCommit={(name) => onPatch({ name })} />
         <label className="field wide" title="NDI: a stream receiving PCs show. A monitor: full screen on a connector of this canvas's GPU (DisplayPort / HDMI to a video wall or its controller).">
           <span>Send to</span>
@@ -166,7 +158,7 @@ export function Inspector({
               onPatch({ display: e.target.value, displayId: m?.id ?? "" });
             }}
           >
-            <option value="">NDI stream (PCs)</option>
+            <option value="">NDI stream (receiving PCs)</option>
             {monitors.map((m) => (
               <option key={m.name} value={m.name}>
                 Monitor {monitorLabel(m.name)}
@@ -179,47 +171,43 @@ export function Inspector({
           </select>
         </label>
         {output.display ? (
-          <small className="muted">
+          <small className="muted wide-note">
             Drawn at the monitor's resolution, on every refresh of it. The output stays with this monitor: while it is off the output waits, and starts again
             by itself when it is back.
           </small>
         ) : (
-          <TextField label="NDI name" value={output.ndiName} onCommit={(ndiName) => onPatch({ ndiName })} />
-        )}
-        {!output.display && (
-          <>
-            <label className="field wide">
-              <span>Resolution</span>
-              <select
-                value={preset ? resKey : "custom"}
-                onChange={(e) => {
-                  const p = RESOLUTIONS.find(([, w, h]) => `${w}x${h}` === e.target.value);
-                  if (p) onPatch({ width: p[1], height: p[2] });
-                }}
-              >
-                {RESOLUTIONS.map(([label, w, h]) => (
-                  <option key={label} value={`${w}x${h}`}>
-                    {label}
-                  </option>
-                ))}
-                <option value="custom">Custom</option>
-              </select>
-            </label>
-            <div className="field wide">
-              <span />
-              <div className="cells">
-                <NumberField label="W" value={output.width} min={16} onCommit={(width) => onPatch({ width })} />
-                <NumberField label="H" value={output.height} min={16} onCommit={(height) => onPatch({ height })} />
-              </div>
-            </div>
-          </>
+          <TextField label="NDI stream name" value={output.ndiName} onCommit={(ndiName) => onPatch({ ndiName })} />
         )}
       </div>
 
-      {output.display && <DisplaySettings output={output} monitor={current} onPatch={onPatch} />}
+      {output.display ? (
+        <DisplaySettings output={output} monitor={current} onPatch={onPatch} />
+      ) : (
+        <div className="group">
+          <h3>Output resolution</h3>
+          <select
+            value={preset ? resKey : "custom"}
+            onChange={(e) => {
+              const p = RESOLUTIONS.find(([, w, h]) => `${w}x${h}` === e.target.value);
+              if (p) onPatch({ width: p[1], height: p[2] });
+            }}
+          >
+            {RESOLUTIONS.map(([label, w, h]) => (
+              <option key={label} value={`${w}x${h}`}>
+                {label}
+              </option>
+            ))}
+            <option value="custom">Custom</option>
+          </select>
+          <div className="row">
+            <NumberField label="Width" value={output.width} min={16} onCommit={(width) => onPatch({ width })} />
+            <NumberField label="Height" value={output.height} min={16} onCommit={(height) => onPatch({ height })} />
+          </div>
+        </div>
+      )}
 
       <div className="group">
-        <h3 title="The part of the canvas, or of one source, that this output shows">Crop</h3>
+        <h3>Source region (crop)</h3>
         <label className="field wide">
           <span>Sample from</span>
           <select value={output.source} onChange={(e) => onPatch({ source: e.target.value })}>
@@ -231,21 +219,21 @@ export function Inspector({
             ))}
           </select>
         </label>
-        <div className="row quad">
+        <div className="row">
           <NumberField label="X" value={output.crop.x} min={-100000} onCommit={crop("x")} />
           <NumberField label="Y" value={output.crop.y} min={-100000} onCommit={crop("y")} />
+        </div>
+        <div className="row">
           <NumberField label="W" value={output.crop.w} min={1} onCommit={crop("w")} />
           <NumberField label="H" value={output.crop.h} min={1} onCommit={crop("h")} />
         </div>
-        <div className="field wide">
-          <span />
-          <div className="cells">
-            <button onClick={matchOutput}>1:1 pixels</button>
-            <button onClick={fitCanvas}>Whole canvas</button>
-          </div>
+        <div className="row buttons">
+          <button onClick={matchOutput}>1:1 pixels</button>
+          <button onClick={fitCanvas}>Whole canvas</button>
         </div>
         <label
           className="toggle"
+          style={{ gridColumn: "1 / -1" }}
           title="When the output is larger than its part of the canvas, the picture is enlarged with a bicubic filter: edges stay crisp instead of going soft. Off = plain (bilinear) filtering. Makes no difference at 1:1 or when shrinking."
         >
           <input type="checkbox" checked={!output.smooth} onChange={(e) => onPatch({ smooth: !e.target.checked })} />
@@ -255,47 +243,30 @@ export function Inspector({
 
       <div className="group">
         <h3>Transform</h3>
-        <div className="field wide" title="For portrait panels: how the panel is mounted">
-          <span>Mount</span>
-          <div className="seg">
-            {([0, 90, 180, 270] as const).map((r) => (
-              <button key={r} className={output.rotation === r ? "on" : ""} onClick={() => onPatch({ rotation: r })}>
-                {r}°
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="field wide" title="Matches a panel hung at an angle, in degrees clockwise">
-          <span>Tilt</span>
-          <div className="cells">
-            <NumberField label="" value={+(output.angle ?? 0).toFixed(2)} min={-360} decimals={2} onCommit={(angle) => onPatch({ angle })} />
-            <button title="Tilt half a degree anticlockwise" onClick={() => onPatch({ angle: Math.round(((output.angle ?? 0) - 0.5) * 100) / 100 })}>
-              <Icon name="ccw" size={13} /> 0.5°
+        <div className="seg">
+          {([0, 90, 180, 270] as const).map((r) => (
+            <button key={r} className={output.rotation === r ? "on" : ""} onClick={() => onPatch({ rotation: r })}>
+              {r}°
             </button>
-            <button title="Tilt half a degree clockwise" onClick={() => onPatch({ angle: Math.round(((output.angle ?? 0) + 0.5) * 100) / 100 })}>
-              <Icon name="cw" size={13} /> 0.5°
-            </button>
-          </div>
+          ))}
         </div>
-        <div className="field wide" title="What happens when the crop and the output have different shapes">
-          <span>Scale</span>
-          <div className="seg">
-            {(["stretch", "fit", "fill"] as const).map((m) => (
-              <button key={m} className={output.scaleMode === m ? "on" : ""} onClick={() => onPatch({ scaleMode: m })}>
-                {m[0].toUpperCase() + m.slice(1)}
-              </button>
-            ))}
-          </div>
+        <NumberField label="Tilt (° clockwise)" value={+(output.angle ?? 0).toFixed(2)} min={-360} decimals={2} onCommit={(angle) => onPatch({ angle })} />
+        <div className="row buttons">
+          <button onClick={() => onPatch({ angle: Math.round(((output.angle ?? 0) - 0.5) * 100) / 100 })}>↺ 0.5°</button>
+          <button onClick={() => onPatch({ angle: Math.round(((output.angle ?? 0) + 0.5) * 100) / 100 })}>↻ 0.5°</button>
+        </div>
+        <small className="wide-note muted">Tilt matches a panel mounted at an angle; mount rotation above is for portrait panels.</small>
+        <div className="seg">
+          {(["stretch", "fit", "fill"] as const).map((m) => (
+            <button key={m} className={output.scaleMode === m ? "on" : ""} onClick={() => onPatch({ scaleMode: m })}>
+              {m}
+            </button>
+          ))}
         </div>
       </div>
 
       <div className="group">
-        <h3 title="Matches this display to the others. Double-click a slider to reset it. Applied in the engine, so it works for NDI and monitor outputs alike.">
-          Colour
-          <button className="quiet" disabled={!output.color} onClick={() => onPatch({ color: null as unknown as ColorAdjust })}>
-            Reset
-          </button>
-        </h3>
+        <h3>Colour</h3>
         {(() => {
           const c: ColorAdjust = { ...NEUTRAL_COLOR, ...(output.color ?? {}) };
           const set = (k: keyof ColorAdjust) => (v: number) => onPatch({ color: { ...c, [k]: v } });
@@ -308,26 +279,32 @@ export function Inspector({
               <ColorSlider label="Red" value={c.red} min={0} max={1.5} step={0.01} onCommit={set("red")} />
               <ColorSlider label="Green" value={c.green} min={0} max={1.5} step={0.01} onCommit={set("green")} />
               <ColorSlider label="Blue" value={c.blue} min={0} max={1.5} step={0.01} onCommit={set("blue")} />
+              <div className="row buttons">
+                <button disabled={!output.color} onClick={() => onPatch({ color: null as unknown as ColorAdjust })}>
+                  Reset colour
+                </button>
+              </div>
+              <small className="wide-note muted">Matches this display to the others. Double-click a slider to reset it. Applied in the engine, so it works for NDI and monitor outputs alike.</small>
             </>
           );
         })()}
       </div>
 
       <div className="group">
-        <div className="field wide" title="UYVY is NDI's native format and halves readback bandwidth.">
-          <span>Wire format</span>
-          <div className="seg">
-            {(["uyvy", "bgra"] as const).map((f) => (
-              <button key={f} className={output.pixelFormat === f ? "on" : ""} onClick={() => onPatch({ pixelFormat: f })}>
-                {f === "uyvy" ? "UYVY 4:2:2" : "BGRA"}
-              </button>
-            ))}
-          </div>
+        <h3>Wire format</h3>
+        <div className="seg">
+          {(["uyvy", "bgra"] as const).map((f) => (
+            <button key={f} className={output.pixelFormat === f ? "on" : ""} onClick={() => onPatch({ pixelFormat: f })}>
+              {f === "uyvy" ? "UYVY 4:2:2" : "BGRA"}
+            </button>
+          ))}
         </div>
-        <button className="danger" onClick={onDelete}>
-          <Icon name="trash" size={14} /> Remove output
-        </button>
+        <small className="wide-note">UYVY is NDI's native format and halves readback bandwidth.</small>
       </div>
+
+      <button className="danger" onClick={onDelete}>
+        Remove output
+      </button>
     </div>
   );
 }
@@ -363,8 +340,8 @@ function DisplaySettings({ output, monitor, onPatch }: { output: Output; monitor
           )}
         </select>
       </label>
-      <NumberField wide label="Delay (ms)" value={output.delayMs ?? 0} min={0} onCommit={(v) => onPatch({ delayMs: Math.min(1000, Math.max(0, Math.round(v))) })} />
-      <small className="muted">
+      <NumberField label="Delay (ms)" value={output.delayMs ?? 0} min={0} onCommit={(v) => onPatch({ delayMs: Math.min(1000, Math.max(0, Math.round(v))) })} />
+      <small className="muted wide-note">
         Holds this monitor's picture back to line up with walls fed over NDI, which show it later (their receivers' buffer plus the network).
         Raise it until both show the same frame; up to 1000 ms.
       </small>

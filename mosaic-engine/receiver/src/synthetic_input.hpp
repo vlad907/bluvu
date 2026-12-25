@@ -24,22 +24,18 @@ struct SyntheticOptions {
     double stallForS = 0;    // ... for this long
     bool stallLate = false;  // the stall's frames come late, all at once at its end (like NDI over a congested network), instead of never
     uint32_t colour = 0xFF3060C0;  // BGRA
-    std::string as;          // the NDI name it was asked for ("PC (Output)"), checked like a real one
-    std::string sends;       // the output its frames say they are ...
-    int wrongConnects = 0;   // ... for this many connections (after that: the right one)
     bool quadrants = false;  // red, green / blue, white quarters instead (checks which part of the picture a display shows)
 };
 
 class SyntheticInput : public FrameInput {
 public:
-    explicit SyntheticInput(SyntheticOptions o) : o_(o), check_(o.as), thread_([this] { run(); }) {}
+    explicit SyntheticInput(SyntheticOptions o) : o_(o), thread_([this] { run(); }) {}
     ~SyntheticInput() override {
         stop_ = true;
         thread_.join();
     }
     StreamQueue& queue() override { return queue_; }
-    std::string status() const override { return check_.state().wrong.empty() ? "ok (synthetic)" : "wrong stream"; }
-    StreamCheck::State check() const override { return check_.state(); }
+    std::string status() const override { return "ok (synthetic)"; }
 
     // All synthetic streams number their frames from the same moment, like engine outputs.
     static Clock::time_point epoch() {
@@ -67,11 +63,7 @@ private:
             if (!stop_ && !stalled) {
                 for (auto& f : held) f.arrived = Clock::now(), queue_.push(std::move(f));
                 held.clear();
-                if (!dropped) {
-                    queue_.push(make(n));
-                    std::string right = o_.as.size() > 5 ? o_.as.substr(4, o_.as.size() - 5) : "";  // "PC (x)" -> x
-                    if (check_.frame(connects_ < o_.wrongConnects ? o_.sends : right, Clock::now())) ++connects_;
-                }
+                if (!dropped) queue_.push(make(n));
             }
             ++n;
         }
@@ -102,8 +94,6 @@ private:
     }
 
     SyntheticOptions o_;
-    StreamCheck check_;
-    int connects_ = 0;  // connections made again
     StreamQueue queue_;
     std::atomic<bool> stop_{false};
     std::thread thread_;

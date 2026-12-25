@@ -360,9 +360,6 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
     timed?: boolean; // false: Windows doesn't say when this screen shows a picture, so its timing can't be measured
     heldRefreshes?: number; // refreshes the receiver holds this display back to match the others
     index: number;
-    wrongStream?: string; // the output arriving here instead of its own ("" = the right one)
-    reconnects?: number; // times the receiver connected again because of that
-    gaveUp?: boolean; // it didn't help: a person has to look
     label?: string;
     stream?: string;
     error?: string;
