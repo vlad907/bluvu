@@ -276,10 +276,11 @@ over the whole canvas in the editor (a test pattern, for example): switch that o
 
 ### Celebration: `POST /api/celebrate`
 
-A touchdown across every screen: it turns to night, stadium lights strike from one end of the room to
-the other, the word slides past in metal letters as tall as the canvas, and a football flies through;
-where it passes, the word lands on the screen in sparks and smoke of the team's colour. After 7.5
-seconds the picture is back. `TOUCHDOWN` and `GOAL` are drawn in steel; any other word is set plainly.
+A touchdown as one picture over all of a canvas's screens, each of them a window onto it: it turns to
+night, stadium lights strike from one end of the wall to the other, the word rushes by in metal letters
+taller than the wall, then a football crosses and leaves the word behind it, as wide as the wall, over
+sparks and smoke of the team's colour. After 7.5 seconds the picture is back. `TOUCHDOWN` and `GOAL`
+are drawn in steel; any other word is set plainly. An output with a source of its own gets the picture to itself.
 It plays on all canvases at the same moment, so `?canvas=` makes no difference. Every field is optional:
 
 ```json

@@ -211,10 +211,10 @@ float capsOf(const std::string& s) {  // the width of a line for capitals one pi
 
 // A word that isn't among the pictures drawn beforehand: plain steel letters.
 Picture drawWord(const std::string& word) {
-    constexpr int W = 1400;
-    const float cap = std::min(420.f, (W - 2.f * TextShape::kReach) / capsOf(word));
-    Drawing d(W, static_cast<int>(cap * 1.12f) + 28);
-    drawText(d, word, cap, 12.f, 9.f, [](float v) {
+    constexpr int W = 2400;
+    const float cap = std::min(720.f, (W - 2.f * TextShape::kReach) / capsOf(word));
+    Drawing d(W, static_cast<int>(cap * 1.12f) + 48);
+    drawText(d, word, cap, 20.f, 15.f, [](float v) {
         const float l = 0.8f + 0.18f * std::cos(v * 5.2f);
         return Color{l * 0.96f, l * 0.98f, l};
     });
@@ -511,150 +511,148 @@ void CelebrationPainter::sprite(TexId tex, float cx, float cy, float w, float h,
     r_.drawTextured(tex, u);
 }
 
-// Placed from the middle of a screen, along its own edges, and cut off at them.
-void CelebrationPainter::on(const CelebrationScreen& s, TexId tex, float x, float y, float w, float h, const Color& tint, float opacity, Part part) {
-    const float mx = s.x + s.w / 2, my = s.y + s.h / 2;
-    if (s.angle != 0.f) {
-        // A tilted one can't be cut, so it is made to fit.
-        w = std::min(w, 2 * (s.w / 2 - std::min(std::fabs(x), s.w / 2 - 1)));
-        h = std::min(h, 2 * (s.h / 2 - std::min(std::fabs(y), s.h / 2 - 1)));
-        const float a = s.angle * kPi / 180.f, cs = std::cos(a), sn = std::sin(a);
-        return sprite(tex, mx + x * cs - y * sn, my + x * sn + y * cs, w, h, s.angle, tint, opacity, part.solid ? Part{0, 0, 1, 1, true} : Part{});
+// Only what the screens show of it is drawn.
+void CelebrationPainter::wall(TexId tex, float cx, float cy, float w, float h, const Color& tint, float opacity, const Part& part) {
+    const float left = cx - w / 2, top = cy - h / 2;
+    for (const Box& b : windows_) {
+        const float x0 = std::max(left, b.x0), x1 = std::min(left + w, b.x1), y0 = std::max(top, b.y0), y1 = std::min(top + h, b.y1);
+        if (x1 <= x0 || y1 <= y0) continue;
+        Part cut = part;
+        cut.x += part.w * (x0 - left) / w, cut.y += part.h * (y0 - top) / h;
+        cut.w *= (x1 - x0) / w, cut.h *= (y1 - y0) / h;
+        sprite(tex, (x0 + x1) / 2, (y0 + y1) / 2, x1 - x0, y1 - y0, 0, tint, opacity, cut);
     }
-    const float x0 = std::max(x - w / 2, -s.w / 2), x1 = std::min(x + w / 2, s.w / 2);
-    const float y0 = std::max(y - h / 2, -s.h / 2), y1 = std::min(y + h / 2, s.h / 2);
-    if (x1 <= x0 || y1 <= y0) return;
-    part.x += part.w * (x0 - (x - w / 2)) / w, part.y += part.h * (y0 - (y - h / 2)) / h;
-    part.w *= (x1 - x0) / w, part.h *= (y1 - y0) / h;
-    sprite(tex, mx + (x0 + x1) / 2, my + (y0 + y1) / 2, x1 - x0, y1 - y0, 0, tint, opacity, part);
 }
 
-void CelebrationPainter::draw(double seconds, int canvasW, int canvasH, const Rect& region, int targetW, int targetH, const std::vector<CelebrationScreen>& screens) {
-    if (!c_ || seconds < 0 || region.w <= 0 || region.h <= 0) return;
+// The upright boxes that hold the screens. Those that overlap become one, so that nothing is drawn twice.
+void CelebrationPainter::findWindows(const std::vector<CelebrationScreen>& screens) {
+    windows_.clear();
+    for (auto& s : screens) {
+        const float a = s.angle * kPi / 180.f, cs = std::fabs(std::cos(a)), sn = std::fabs(std::sin(a));
+        const float cx = s.x + s.w / 2, cy = s.y + s.h / 2, w = s.w * cs + s.h * sn, h = s.w * sn + s.h * cs;
+        Box b{cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2};
+        for (size_t i = 0; i < windows_.size();) {
+            const Box& o = windows_[i];
+            if (o.x0 > b.x1 || o.x1 < b.x0 || o.y0 > b.y1 || o.y1 < b.y0) {
+                ++i;
+                continue;
+            }
+            b = {std::min(b.x0, o.x0), std::min(b.y0, o.y0), std::max(b.x1, o.x1), std::max(b.y1, o.y1)};
+            windows_.erase(windows_.begin() + i);
+            i = 0;  // it has grown: what it missed before it may touch now
+        }
+        windows_.push_back(b);
+    }
+}
+
+// One picture as large as all the screens together. Each screen is a window onto it.
+void CelebrationPainter::draw(double seconds, const Rect& region, int targetW, int targetH, const std::vector<CelebrationScreen>& screens) {
+    if (!c_ || seconds < 0 || region.w <= 0 || region.h <= 0 || screens.empty()) return;
     rx_ = float(region.x), ry_ = float(region.y);
     tw_ = float(targetW), th_ = float(targetH);
     sx_ = tw_ / region.w, sy_ = th_ / region.h;
+    findWindows(screens);
+    Box all = windows_[0];
+    for (const Box& b : windows_) all = {std::min(all.x0, b.x0), std::min(all.y0, b.y0), std::max(all.x1, b.x1), std::max(all.y1, b.y1)};
+    const float X = all.x0, Y = all.y0, W = all.x1 - X, H = all.y1 - Y, mid = X + W / 2;
     const CelebrationRequest& q = c_->request;
     const Color team = asLight(q.color);
-    const float t = script(seconds), W = float(canvasW), H = float(canvasH);
+    const float t = script(seconds);
+    auto from = [&](float x) { return q.toRight ? x : 1 - x; };  // how far along something at x (0 to 1) has its turn
 
-    // The ball's way across, and with it when each screen's turn comes.
-    const float ballW = std::min(W * 0.46f, H * 1.05f), span = W + 2 * ballW * 0.55f;
-    auto along = [&](float x) { return clamp01(q.toRight ? x / W : 1.f - x / W); };
-    struct Turn {
-        const CelebrationScreen* s;
-        float cx, cy, u, land, size;
-        uint32_t id;
+    // Night falls. It is solid: what is under it needn't be drawn.
+    const float there = ramp(t, 0, 0.24f) * (1.f - ramp(t, kPictureBack, 0.5f)), leaving = ramp(t, kLightsOff + 0.1f, 0.35f);
+    if (there <= 0) return;
+
+    // Banks of floodlights along the top strike one after the other.
+    const int banks = std::clamp(int(std::lround(W / H * 2.4f)), 1, 12), cols = 5, rows = 2;
+    const float room = W / banks, gap = std::min(H * 0.05f, room * 0.095f), up = Y + H * 0.215f;
+    auto lamp = [&](int bank, uint32_t i) {  // it catches, stumbles, then burns, brightest at first
+        const float u = from((bank + 0.5f) / banks), age = t - (kStrike + u * 0.7f + chance(uint32_t(bank) * 64 + i, 2) * 0.12f);
+        if (age < 0) return 0.f;
+        const float caught = age < 0.05f ? 0.5f : age < 0.09f ? 0.15f : 1.f + 0.9f * std::exp(-(age - 0.09f) * 7.f);
+        return caught * (1.f - ramp(t, kLightsOff + u * 0.15f, 0.22f));
     };
-    std::vector<Turn> turns;
-    for (auto& s : screens) {
-        const float cx = s.x + s.w / 2, u = along(cx);
-        turns.push_back({&s, cx, s.y + s.h / 2, u, kBallFrom + kBallFor * (u * W + ballW * 0.55f) / span + 0.05f, std::sqrt(s.w * s.h), uint32_t(turns.size())});
+    float light = 0;
+    for (int b = 0; b < banks; ++b) light += std::min(1.35f, lamp(b, 63)) / banks;
+    Part sky{0, 0, 1, 1, there >= 1.f};
+    if (W / H < 16.f / 9) sky.w = W / H * 9 / 16, sky.x = (1 - sky.w) / 2;
+    else sky.h = 16.f / 9 * H / W;
+    wall(night_, mid, Y + H / 2, W, H, {light * 0.8f, light * 0.8f, light * 0.86f}, there, sky);
+    wall(glow_, mid, Y + H, W * 1.3f, H * 0.9f, team, 0.4f * light * (1 - ramp(t, kBallFrom + 1.2f, 0.8f)));  // (the smoke then hides it)
+    for (int b = 0; b < banks; ++b) {
+        const float l = std::min(1.35f, lamp(b, 63)), x = X + (b + 0.5f) * room;
+        if (l <= 0) continue;
+        wall(glow_, x, up, room * 1.5f, gap * 6.5f, kLamp, 0.7f * l);
+        for (int k = 0; k < cols * rows; ++k)
+            wall(lamp_, x + (k % cols - (cols - 1) / 2.f) * gap * 1.35f, up + (k / cols - 0.5f) * gap * 1.1f, gap * 2.6f, gap * 2.6f, kWhite, lamp(b, uint32_t(k)));
+        wall(glow_, x, up, room * 2.2f, gap * 1.1f, kLamp, 0.6f * l);  // the streak they leave in a lens
     }
 
-    // Night falls and the floodlights strike. The night is solid: what is under it needn't be drawn.
-    for (auto& n : turns) {
-        const CelebrationScreen& s = *n.s;
-        const float there = ramp(t, n.u * 0.12f, 0.12f) * (1.f - ramp(t, kPictureBack + n.u * 0.3f, 0.3f));
-        if (there <= 0) continue;
-        auto lamp = [&](uint32_t i) {  // it catches, stumbles, then burns, brightest at first
-            const float on = kStrike + n.u * 0.6f + chance(i, 2) * 0.12f, age = t - on;
-            if (age < 0) return 0.f;
-            const float caught = age < 0.05f ? 0.5f : age < 0.09f ? 0.15f : 1.f + 0.9f * std::exp(-(age - 0.09f) * 7.f);
-            return caught * (1.f - ramp(t, kLightsOff + n.u * 0.3f, 0.22f));
-        };
-        const float lit = lamp(n.id * 64 + 63), l = std::min(1.35f, lit > 1.f && lit < 1.01f ? 1.f : lit);
-        Part all{0, 0, 1, 1, there >= 1.f};
-        const float shape = s.w / s.h, picture = 16.f / 9;
-        if (shape < picture) all.w = shape / picture, all.x = (1 - all.w) / 2;  // an upright screen shows its middle
-        else all.h = picture / shape;
-        on(s, night_, 0, 0, s.w, s.h, {l, l, l}, there, all);
-        if (lit <= 0) continue;
-        on(s, glow_, 0, s.h * 0.5f, s.w * 1.5f, s.h * 0.8f, team, 0.45f * l * (1 - ramp(t, n.land + 0.6f, 0.6f)));  // (the smoke then hides it)
-        const int cols = s.h > s.w ? 4 : 6, rows = 2;
-        const float gap = n.size * 0.085f, up = -s.h * 0.35f;
-        on(s, glow_, 0, up, gap * (cols * 1.35f + 4), gap * 5.5f, kLamp, 0.8f * l);
-        for (int k = 0; k < cols * rows; ++k) {
-            const float v = lamp(n.id * 64 + uint32_t(k));
-            on(s, lamp_, (k % cols - (cols - 1) / 2.f) * gap * 1.35f, up + (k / cols - 0.5f) * gap, gap * 2.5f, gap * 2.5f, kWhite, v);
-        }
-        on(s, glow_, 0, up, s.w * 1.7f, n.size * 0.09f, kLamp, 0.8f * l);  // the streak they leave in a lens
-    }
-
-    // The word in letters as tall as the canvas, going by behind the screens as if each were a window.
+    // The word in letters taller than the wall rushes by.
     const float p = ramp(t, kLettersFrom, kLettersFor);
     if (letters_.size() == 2 && p > 0 && p < 1) {
         const Picture& big = c_->art->letters[0];
         const float h = H * 1.18f, w = h * big.w / big.h, eased = p + (p * p * (3 - 2 * p) - p) * 0.35f;
-        const float x = W + w / 2 - eased * (W + w), y = H * 0.52f;
-        // Only what the screens show of them.
-        for (auto& n : turns) {
-            const float a = n.s->angle * kPi / 180.f, cs = std::fabs(std::cos(a)), sn = std::fabs(std::sin(a));
-            const float rw = n.s->w * cs + n.s->h * sn, rh = n.s->w * sn + n.s->h * cs;
-            const CelebrationScreen window{n.cx - rw / 2, n.cy - rh / 2, rw, rh, 0};
-            on(window, letters_[0], x - n.cx, y - n.cy, w, h, kWhite, 1);
-            on(window, letters_[1], x - n.cx, y - n.cy, w, h, team, 1);
-        }
+        const float x = X + W + w / 2 - eased * (W + w), y = Y + H * 0.52f;
+        wall(letters_[0], x, y, w, h, kWhite, 1);
+        wall(letters_[1], x, y, w, h, team, 1);
     }
 
-    // Smoke in the team's colour, the word, the sparks.
-    for (auto& n : turns) {
-        const CelebrationScreen& s = *n.s;
-        const float age = t - n.land, out = ramp(t, kLightsOff + n.u * 0.3f, 0.3f);
-        if (age < 0 || out >= 1) continue;
-        const float here = 1 - out;
+    // The ball crosses, a turn a second, and leaves smoke, sparks and the word behind it.
+    const float b = (t - kBallFrom) / kBallFor, ballW = std::min(W * 0.5f, H * 1.12f), span = W + 1.1f * ballW;
+    const float ball = b * span / W - 0.55f * ballW / W, here = 1 - leaving;  // its middle, 0 to 1 along the wall
+    auto behind = [&](float u) { return t - (kBallFrom + kBallFor * (u * W + 0.55f * ballW) / span); };  // seconds since it passed
+    if (b > 0 && here > 0) {
         if (smoke_.size() == 2) {
-            const float rise = easeOut(clamp01(age / 2.2f)), h = s.h * 0.78f, wide = std::min(0.62f, 0.55f * s.w / s.h * 0.5625f);
+            const float age = behind(0), rise = easeOut(clamp01(age / 2.8f));
             const Color smoke{0.06f + team[0] * 0.86f, 0.06f + team[1] * 0.86f, 0.06f + team[2] * 0.86f};
             for (int k = 0; k < 2; ++k) {
-                const float drift = clamp01((k ? 0.36f - age * 0.035f : age * 0.05f) + chance(n.id, 5) * 0.02f);
-                const float tall = h * (s.angle != 0.f ? 0.7f : k ? 0.62f : 1.f);
-                on(s, smoke_[k], 0, s.h / 2 - tall * (0.12f + rise * (k ? 0.26f : 0.36f)), s.w * 1.02f, tall, smoke, (k ? 0.8f : 0.9f) * here * ramp(age, 0, 0.7f), {drift, 0, wide, 1});
+                const float tall = H * (k ? 0.52f : 0.72f), drift = clamp01(k ? 0.1f - age * 0.012f : age * 0.016f);
+                wall(smoke_[k], mid, Y + H - tall * (rise * (k ? 0.42f : 0.5f) - 0.02f), W, tall, smoke, (k ? 0.8f : 0.9f) * here * ramp(age, 0, 1.3f), {drift, 0, 0.9f, 1});
             }
         }
-        // As large as fits upright on the screen, tilted ones included.
         const Picture& pic = c_->art->word[0][0];
-        const float a = s.angle * kPi / 180.f, cs = std::fabs(std::cos(a)), sn = std::fabs(std::sin(a));
-        const bool emblem = emblem_ && sn < 0.2f;  // (left off a tilted one: the word gets larger for it)
-        const float shape = float(pic.w) / pic.h, tall = 1 / shape + (name_ ? 0.14f : 0.f);
-        const float fit = std::min(s.w * 0.92f / (cs + sn * tall), s.h * (emblem ? 0.5f : 0.7f) / (sn + cs * tall));
-        const float hit = clamp01(age / 0.34f), w = fit * (1 + 0.55f * (1 - easeOut(hit)) + age * 0.006f), seen = ramp(age, 0, 0.1f) * here;
-        const float down = emblem ? s.h * 0.1f : name_ ? -fit * 0.05f : 0.f;
-        if (s.angle == 0.f) on(s, glow_, 0, down, fit * 1.8f, fit * 0.9f, kLamp, 0.85f * std::exp(-age * 5.f));
-        // The light moves over it: from one picture to the next.
-        const float at = word_.size() > 1 ? (word_.size() - 1) * (0.5f - 0.42f * std::cos(age * 1.5f)) : 0.f;
-        const size_t first = std::min(size_t(at), word_.size() - 1);
-        for (size_t k = first; k < std::min(first + 2, word_.size()); ++k) {
-            size_t level = 0;
-            while (level + 1 < word_[k].size() && c_->art->word[k][level + 1].w >= w * sx_) ++level;
-            const float much = seen * (k == first ? 1.f : at - first);
-            // It lands from closer up: cut off at the screen's edge, not to run into its neighbour.
-            if (s.angle == 0.f) on(s, word_[k][level], n.cx - s.x - s.w / 2, n.cy + down - s.y - s.h / 2, w, w / shape, kWhite, much);
-            else sprite(word_[k][level], n.cx, n.cy + down, w, w / shape, 0, kWhite, much);
+        const float shape = float(pic.w) / pic.h, w = std::min(W * 0.94f, H * 0.44f * shape) * (1 + std::max(0.f, behind(0.5f)) * 0.004f), h = w / shape;
+        const float wy = Y + H * (name_ || emblem_ ? 0.515f : 0.56f), left = mid - w / 2;
+        // Its edge is hidden by the ball, where that is tallest. Without a ball it fades in whole.
+        const float seen = q.ball ? here : here * ramp(behind(0.35f), 0, 0.3f);
+        const float shown = b >= 1 || !q.ball ? 1.f : q.toRight ? clamp01((X + ball * W - left) / w) : clamp01((left + w - (X + (1 - ball) * W)) / w);
+        if (shown > 0) {
+            // The light moves over it: from one picture to the next.
+            const float at = word_.size() > 1 ? (word_.size() - 1) * (0.5f - 0.5f * std::cos(std::max(0.f, behind(0)) * 1.3f)) : 0.f;
+            const size_t first = std::min(size_t(at), word_.size() - 1);
+            for (size_t k = first; k < std::min(first + 2, word_.size()); ++k) {
+                size_t level = 0;
+                while (level + 1 < word_[k].size() && c_->art->word[k][level + 1].w >= w * sx_) ++level;
+                Part part{q.toRight ? 0 : 1 - shown, 0, shown, 1};
+                wall(word_[k][level], left + (part.x + shown / 2) * w, wy, w * shown, h, kWhite, seen * (k == first ? 1.f : at - first), part);
+            }
         }
-        sprite(name_, n.cx, n.cy + down + fit * (0.5f / shape + 0.085f), std::min(fit, s.w * 0.92f), std::min(fit, s.w * 0.92f) * 170 / 1400, 0, kWhite, ramp(age, 0.35f, 0.3f) * here);
-        if (emblem) {
-            const float in = clamp01((age - 0.18f) / 0.3f), e = std::min(s.h * 0.36f, s.w * 0.5f) * (1 + 0.5f * (1 - easeOut(in)));
-            sprite(emblem_, n.cx, n.cy + down - fit * 0.5f / shape - std::min(s.h * 0.36f, s.w * 0.5f) * 0.5f, e, e, 0, kWhite, ramp(age, 0.18f, 0.12f) * here);
+        // Fountains of sparks from one end to the other, and once more.
+        const int fires = std::clamp(int(std::lround(W / H * 3)), 2, 14);
+        for (int k = 0; k < fires; ++k) {
+            const float u = (k + 0.5f) / fires, x = X + u * W, tall = H * 0.8f;
+            for (float f : {behind(from(u)), t - kSecondFire - from(u) * 0.35f}) {
+                const int frame = int(f / kSparksFor * sparks_.size());
+                if (f < 0 || frame >= int(sparks_.size())) continue;
+                wall(glow_, x, Y + H, W / fires * 1.6f, H * 0.4f, {1.f, 0.9f, 0.75f}, 0.4f * std::min(1.f, f * 12) * (1 - ramp(f, 1.f, 0.4f)) * here);
+                wall(sparks_[frame], x, Y + H - tall / 2, tall * 0.42f, tall, kWhite, here);
+            }
         }
-        for (float from : {n.land, kSecondFire + n.u * 0.3f}) {
-            const float f = t - from;
-            const int frame = int(f / kSparksFor * sparks_.size());
-            if (f < 0 || frame >= int(sparks_.size())) continue;
-            const float h = s.angle != 0.f ? s.h * 0.98f : std::min(s.h, s.w * 1.1f), jet = h * 0.42f;
-            const bool two = s.w > s.h && n.size > W * 0.09f;
-            on(s, glow_, 0, s.h * 0.5f, s.w * 1.2f, s.h * 0.55f, {1.f, 0.9f, 0.75f}, 0.4f * std::min(1.f, f * 12) * (1 - ramp(f, 1.f, 0.4f)) * here);
-            for (int side = two ? -1 : 0; side <= (two ? 1 : 0); side += 2) on(s, sparks_[frame], side * s.w * 0.36f, s.h / 2 - h / 2, jet, h, kWhite, here);
+        // The name, clear of the sparks.
+        const float late = behind(1), badge = std::min(H * 0.13f, W * 0.2f);
+        const float nameH = std::min(H * 0.11f, W * 0.62f * 170 / 1400), nameW = nameH * 1400 / 170, ny = wy + h / 2 + H * 0.02f + std::max(name_ ? nameH : 0.f, emblem_ ? badge : 0.f) / 2;
+        wall(name_, mid, ny, nameW, nameH, kWhite, ramp(late, 0, 0.3f) * here);
+        if (emblem_) {
+            const float in = ramp(late, 0, 0.12f) * here, e = badge * (1 + 0.5f * (1 - easeOut(clamp01(late / 0.3f))));
+            for (int side = name_ ? -1 : 0; side <= (name_ ? 1 : 0); side += 2) wall(emblem_, mid + side * (nameW + badge) / 2, ny, e, e, kWhite, in);
         }
     }
-
-    // The ball, over everything: a turn a second.
-    const float b = (t - kBallFrom) / kBallFor;
     if (!ball_.empty() && b > 0 && b < 1) {
         const Picture& pic = c_->scene->ball[0];
-        const float x = -ballW * 0.55f + b * span, y = H * (0.56f - 0.1f * std::sin(b * kPi)), step = t * ball_.size();
-        const size_t i = size_t(step) % ball_.size();
-        sprite(ball_[i], q.toRight ? x : W - x, y, ballW, ballW * pic.h / pic.w, (b * 0.3f - 0.12f) * 57.f * (q.toRight ? 1 : -1), kWhite, 1);
+        const float step = t * ball_.size(), x = q.toRight ? ball : 1 - ball;
+        sprite(ball_[size_t(step) % ball_.size()], X + x * W, Y + H * (0.54f - 0.04f * std::sin(b * kPi)), ballW, ballW * pic.h / pic.w, (b * 0.3f - 0.12f) * 57.f * (q.toRight ? 1 : -1), kWhite, 1);
     }
 }
 

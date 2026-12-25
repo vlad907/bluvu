@@ -804,7 +804,7 @@ void Engine::renderCanvas(const Layout& layout, const std::set<std::string>& nee
             fadeMs_ = 0;
         }
     }
-    if (celebration_) celebrationPainter_.draw(celebration_->at(tick), canvasW_, canvasH_, {0, 0, canvasW_, canvasH_}, canvasW_, canvasH_, celebrationScreens_);
+    if (celebration_) celebrationPainter_.draw(celebration_->at(tick), {0, 0, canvasW_, canvasH_}, canvasW_, canvasH_, celebrationScreens_);
     renderer_.endPass();
 }
 
@@ -856,23 +856,13 @@ void Engine::celebrateOver(const OutputConfig& o, TexId& src, Uniforms& u, Clock
     picture.dstRect[3] = picture.sizes[3] = float(h);
     picture.iparams[1] = 0;
     picture.iparams[3] &= ~4u;
-    // Its screens where they lie on the canvas, so the sweep passes them in turn; one that samples
-    // a source of its own has no place there and is a canvas to itself.
+    // Its part of the picture that spans all screens; one that samples a source of its own has no
+    // place on the canvas and gets the picture to itself.
     const bool placed = o.source == "canvas";
     const Rect region = placed ? o.crop : Rect{0, 0, w, h};
-    std::vector<CelebrationScreen> screens;
-    if (placed) {
-        for (auto s : celebrationScreens_)
-            if (s.x + s.w / 2 > o.crop.x && s.x + s.w / 2 < o.crop.x + o.crop.w && s.y + s.h / 2 > o.crop.y && s.y + s.h / 2 < o.crop.y + o.crop.h) {
-                s.angle = 0;  // the stream is upright on the screen, whatever its tilt
-                screens.push_back(s);
-            }
-    } else {
-        screens.push_back({0, 0, float(w), float(h), 0});
-    }
     renderer_.beginPass(over.tex, u.bg);
     renderer_.drawTextured(src, picture);
-    celebrationPainter_.draw(celebration_->at(tick), placed ? canvasW_ : w, placed ? canvasH_ : h, region, w, h, screens);
+    celebrationPainter_.draw(celebration_->at(tick), region, w, h, placed ? celebrationScreens_ : std::vector<CelebrationScreen>{{0, 0, float(w), float(h), 0}});
     renderer_.endPass();
     src = over.tex;
     u.crop[0] = u.crop[1] = 0;

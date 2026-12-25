@@ -10,9 +10,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 export ART FONTS
 mkdir -p "$ART/a" "$ART/g"
 draw() { "$PYTHON" "$here/words_and_ball.py" "$@"; }
-draw steel "$ART/a/steel" 1
-WORD=GOAL draw steel "$ART/g/steel_GOAL" 1
 for w in TOUCHDOWN GOAL; do
+  WORD=$w draw steel "$ART/g/wall_$w" 2 1,3,5,7
   WORD=$w PASS=face draw chrome "$ART/g/face_$w" 2 2,5
   WORD=$w PASS=edge draw chrome "$ART/g/edge_$w" 2 4
 done

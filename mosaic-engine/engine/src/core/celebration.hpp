@@ -65,7 +65,7 @@ struct Celebration {
 // Draws the pictures. Null with `error` set if the logo can't be read.
 std::shared_ptr<const Celebration> makeCelebration(CelebrationRequest request, Clock::time_point start, std::string& error);
 
-// A screen as it lies on the canvas: what the word is fitted to.
+// A screen as it lies on the canvas.
 struct CelebrationScreen {
     float x = 0, y = 0, w = 0, h = 0;
     float angle = 0;  // the panel's tilt, degrees clockwise
@@ -85,7 +85,8 @@ public:
     // Whether every screen is hidden from what lies under the celebration.
     bool covers(double t) const;
     // Inside a pass on a target of targetW x targetH pixels that shows `region` of the canvas.
-    void draw(double t, int canvasW, int canvasH, const Rect& region, int targetW, int targetH, const std::vector<CelebrationScreen>& screens);
+    // `screens`: all of the canvas's, also those outside the region.
+    void draw(double t, const Rect& region, int targetW, int targetH, const std::vector<CelebrationScreen>& screens);
 
 private:
     struct Part {  // of a picture, in shares of it; `solid`: it hides what it is drawn on
@@ -95,8 +96,9 @@ private:
     // Centre, size and clockwise angle in canvas pixels; `tint` multiplies the picture's colours.
     void sprite(TexId tex, float cx, float cy, float w, float h, float angle, const std::array<float, 3>& tint, float opacity, const Part& part);
     void sprite(TexId tex, float cx, float cy, float w, float h, float angle, const std::array<float, 3>& tint, float opacity) { sprite(tex, cx, cy, w, h, angle, tint, opacity, Part{}); }
-    void on(const CelebrationScreen& s, TexId tex, float x, float y, float w, float h, const std::array<float, 3>& tint, float opacity, Part part);
-    void on(const CelebrationScreen& s, TexId tex, float x, float y, float w, float h, const std::array<float, 3>& tint, float opacity) { on(s, tex, x, y, w, h, tint, opacity, Part{}); }
+    void wall(TexId tex, float cx, float cy, float w, float h, const std::array<float, 3>& tint, float opacity, const Part& part);
+    void wall(TexId tex, float cx, float cy, float w, float h, const std::array<float, 3>& tint, float opacity) { wall(tex, cx, cy, w, h, tint, opacity, Part{}); }
+    void findWindows(const std::vector<CelebrationScreen>& screens);
     float script(double seconds) const;
 
     Renderer& r_;
@@ -106,6 +108,10 @@ private:
     TexId night_ = 0, lamp_ = 0, glow_ = 0, name_ = 0, emblem_ = 0;
     std::vector<TexId> letters_, ball_, smoke_, sparks_;
     std::vector<std::vector<TexId>> word_;
+    struct Box {
+        float x0, y0, x1, y1;
+    };
+    std::vector<Box> windows_;
     float rx_ = 0, ry_ = 0, sx_ = 1, sy_ = 1;  // the region drawn, and target pixels per canvas pixel
     float tw_ = 0, th_ = 0;
 };
