@@ -259,19 +259,39 @@ never had content.
 
 ### Background: `GET /api/background` · `POST /api/background`
 
-One stream, playlist or video under everything, covering the whole canvas.
+One stream, playlist, video or animated background under everything, covering the whole canvas.
 
 ```json
 { "on": true, "ndiName": "PC (Ambient)", "transitionMs": 1000 }
 ```
 
-- With `ndiName`, `playlist` or `video`: that becomes the background.
+- With `ndiName`, `playlist`, `video` or `effect`: that becomes the background.
 - With only `on`: switched on or off; it remembers what it plays.
 - Reply, and `background` in `GET /api/control`:
   `{"on": true, "chosen": true, "ndiName": "PC (Ambient)", "playlist": "", "video": "", "signal": "ok"}`.
 
 The background is the lowest layer. Groups that are on cover it; so does any other source placed
 over the whole canvas in the editor (a test pattern, for example): switch that off to see the background.
+
+### Animated backgrounds: `GET /api/effects`
+
+Pictures the media server's GPU draws itself: no file, no decoding, no NDI stream. Play one as the
+background, or in a group's slot, with `effect` where a stream's `ndiName` would go:
+
+```json
+{ "effect": { "id": "flag", "colors": ["#b3121d", "#f2f2f2", "#0b1f4b"], "speed": 0.8, "brightness": 0.9 } }
+```
+
+- `"effect": "flag"` alone plays it in its own colours. `GET /api/effects` lists the ids and names.
+- Several taking turns: `{"effect": {"cycle": ["pour", "stadium", "silk"], "everyMinutes": 5}}`.
+- `speed` 0.1 to 4, `brightness` 0.1 to 1.5 (1 = as designed).
+- Changing from one to another fades by itself; `transitionMs` is only needed coming from something else.
+- `effect` is in the reply, and in `GET /api/control`, only while one is chosen.
+
+They are drawn at up to 30 pictures a second and at 1 to 3.7 million pixels depending on the
+effect, then enlarged to the canvas. Hidden ones (switched off, or covered) are not drawn.
+An engine from before this version shows a test pattern in their place: choose another background
+before going back to one.
 
 ### Playlists: `GET /api/playlists`
 

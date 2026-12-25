@@ -2,7 +2,7 @@
 
 export type Rect = { x: number; y: number; w: number; h: number };
 export type ScaleMode = "stretch" | "fit" | "fill";
-export type SourceType = "test_pattern" | "ndi" | "solid" | "image" | "video" | "capture";
+export type SourceType = "test_pattern" | "ndi" | "solid" | "image" | "video" | "capture" | "effect";
 
 // A sound output of the media server: an NDI source's audio on one of its sound devices.
 export interface AudioOutput {
@@ -138,10 +138,36 @@ export interface Source {
   title?: boolean; // a name tag drawn in the layer's top-left corner
   titleText?: string; // what it says; empty = the layer's name up to " ("
   color?: [number, number, number, number];
+  effect?: EffectLook; // type "effect": an animated background
   animated?: boolean;
   enabled: boolean;
   status?: { status: string; inputFps?: number; sentFps?: number; framesDropped?: number; width: number; height: number; signal?: "ok" | "lost"; showing?: string; video?: VideoStatus };
   group?: string; // wall group whose content this is (set by the group's presets)
+}
+
+// An animated background as chosen: which, and how it looks (docs/CONTROL_API.md, "Animated backgrounds").
+export interface EffectLook {
+  id: string;
+  colors: string[]; // three "#rrggbb"; empty = the effect's own
+  speed: number;
+  brightness: number;
+  cycle: string[]; // two or more: these take turns
+  everyMinutes: number;
+}
+
+export interface EffectInfo {
+  id: string;
+  name: string;
+  about: string;
+  colors: string[];
+  code: string;
+}
+
+// GET /api/effects: all of them, with the shader code the previews are drawn with.
+export interface EffectList {
+  effects: EffectInfo[];
+  prelude: string;
+  entry: string;
 }
 
 // What a slot of a group's arrangement, or the background, plays: one of these, or nothing.
@@ -149,6 +175,7 @@ export interface SlotContent {
   ndiName?: string;
   playlist?: string;
   video?: string;
+  effect?: EffectLook;
 }
 
 // A group as control systems see it (GET /api/control): how its area is divided and what each part plays.
@@ -158,10 +185,11 @@ export interface GroupControl {
   canRestore: boolean; // off, with content put aside that "on" brings back
   arrangement: string; // "full", "two", "quad", "five", "panels"; "" = placed by hand, or off
   arrangements: { id: string; name: string; slots: number }[];
-  slots: (Required<SlotContent> & { slot: number; name: string; signal: "ok" | "lost" | "empty" })[];
+  slots: (Required<Omit<SlotContent, "effect">> & Pick<SlotContent, "effect"> & { slot: number; name: string; signal: "ok" | "lost" | "empty" })[];
 }
 
-export interface BackgroundControl extends Required<SlotContent> {
+export interface BackgroundControl extends Required<Omit<SlotContent, "effect">> {
+  effect?: EffectLook;
   on: boolean;
   chosen: boolean;
   signal: "ok" | "lost" | "empty";
@@ -680,6 +708,7 @@ export const api = {
     call("POST", `/api/walls/${group}/slots/${slot}`, { ...content, transitionMs }),
   setGroupContentOn: (group: string, on: boolean, transitionMs: number) => call("POST", `/api/walls/${group}/content`, { on, transitionMs }),
   setBackground: (body: SlotContent & { on?: boolean; transitionMs?: number }) => call<BackgroundControl>("POST", "/api/background", body),
+  effects: () => call<EffectList>("GET", "/api/effects"),
   playlists: () => call<{ playlists: Playlist[]; folder: string }>("GET", "/api/playlists"),
   createPlaylist: (name: string) => call<Playlist>("POST", "/api/playlists", { name }),
   deletePlaylist: (name: string, file?: string) => call("DELETE", `/api/playlists/${encodeURIComponent(name)}${file ? `/${encodeURIComponent(file)}` : ""}`),

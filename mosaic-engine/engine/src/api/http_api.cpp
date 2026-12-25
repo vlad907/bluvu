@@ -24,6 +24,7 @@
 #include "audio/audio_device.hpp"
 #include "core/canvases.hpp"
 #include "io/capture.hpp"
+#include "render/effects.hpp"
 #include "io/video_file.hpp"
 #include "core/downloads.hpp"
 #include "core/engine.hpp"
@@ -254,7 +255,7 @@ bool safeFolderName(const std::string& name) {
 std::string slotContentFrom(const json& j, SlotContent& c) {
     c = {};
     if (j.is_string()) return c.ndiName = j.get<std::string>(), "";
-    if (!j.is_object()) return j.is_null() ? "" : "a slot is an NDI stream name or {ndiName | playlist | video}";
+    if (!j.is_object()) return j.is_null() ? "" : "a slot is an NDI stream name or {ndiName | playlist | video | effect}";
     auto text = [&](const char* key) { return j.contains(key) && j.at(key).is_string() ? j.at(key).get<std::string>() : std::string(); };
     if (!text("ndiName").empty()) c.ndiName = text("ndiName");
     else if (!text("playlist").empty()) {
@@ -263,11 +264,25 @@ std::string slotContentFrom(const json& j, SlotContent& c) {
     } else if (!text("video").empty()) {
         if (!safeMediaName(text("video")) || mediaKind(text("video")) != "video") return "video must be a video file in the media folder";
         c.video = text("video");
+    } else if (j.contains("effect") && !j.at("effect").is_null()) {
+        const json& e = j.at("effect");
+        if (!e.is_string() && !e.is_object()) return "effect is an animated background's id, or {id, colors, speed, brightness, cycle, everyMinutes}";
+        try {
+            from_json(e, c.effect);
+        } catch (const std::exception& ex) {
+            return std::string("effect: ") + ex.what();
+        }
+        if (c.effect.id.empty() && !c.effect.cycle.empty()) c.effect.id = c.effect.cycle.front();
+        if (!c.effect.id.empty() && !effects::find(c.effect.id)) return "there's no animated background called '" + c.effect.id + "' (GET /api/effects lists them)";
     }
     return "";
 }
 
-json slotContentJson(const SlotContent& c) { return {{"ndiName", c.ndiName}, {"playlist", c.playlist}, {"video", c.video}}; }
+json slotContentJson(const SlotContent& c) {
+    json j = {{"ndiName", c.ndiName}, {"playlist", c.playlist}, {"video", c.video}};
+    if (!c.effect.id.empty()) j["effect"] = c.effect;  // only then: older control systems know the three above
+    return j;
+}
 
 bool isVideoName(const std::string& name) { return name.ends_with(".mp4") || name.ends_with(".mov") || name.ends_with(".m4v"); }
 
@@ -1831,7 +1846,7 @@ struct HttpApi::Impl {
         }));
         // ---- background: one stream under the whole canvas ----
         s.Get("/api/background", guard([this](const httplib::Request&, httplib::Response& res) { sendJson(res, backgroundControl(*store.active())); }));
-        // {"on": true, "ndiName" | "playlist" | "video": ...}: what it plays (optional: without
+        // {"on": true, "ndiName" | "playlist" | "video" | "effect": ...}: what it plays (optional: without
         // it, only switched on or off, keeping the stream chosen before).
         s.Post("/api/background", guard([this](const httplib::Request& req, httplib::Response& res) {
             json body = parseBody(req);
@@ -1844,6 +1859,17 @@ struct HttpApi::Impl {
             bool ok = store.mutateActive([&](Layout& l) { return setBackground(l, on, c.empty() ? nullptr : &c, error); });
             if (!ok) return sendError(res, 400, error);
             sendJson(res, backgroundControl(*store.active()));
+        }));
+        // The animated backgrounds, and their code, which the editor draws its previews with (WebGL).
+        s.Get("/api/effects", guard([](const httplib::Request&, httplib::Response& res) {
+            json list = json::array();
+            for (auto& e : effects::all()) {
+                EffectLook own;
+                own.colors.assign(e.colors.begin(), e.colors.end());
+                json look = own;
+                list.push_back({{"id", e.id}, {"name", e.name}, {"about", e.about}, {"colors", look["colors"]}, {"code", e.code}});
+            }
+            sendJson(res, {{"effects", list}, {"prelude", std::string(effects::kGlslPrelude) + effects::kCommon}, {"entry", effects::kGlslEntry}});
         }));
         // ---- playlists: folders of videos inside the media folder ----
         s.Get("/api/playlists", guard([this](const httplib::Request&, httplib::Response& res) {

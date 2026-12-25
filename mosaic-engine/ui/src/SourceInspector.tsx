@@ -193,7 +193,9 @@ export function SourceInspector({
                 ? "video file"
                 : source.type === "capture"
                   ? `capture card · ${source.device ?? ""}`
-                  : "test pattern"}
+                  : source.type === "effect"
+                    ? "animated background"
+                    : "test pattern"}
         {source.status ? ` · ${source.status.status}` : ""}
       </small>
 

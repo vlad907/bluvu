@@ -2,6 +2,7 @@
 #include "../../../common/font5x7.hpp"
 #include "core/engine.hpp"
 #include "io/capture.hpp"
+#include "render/effects.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -779,6 +780,8 @@ void Engine::renderCanvas(const Layout& layout, const std::set<std::string>& nee
         u.crop[2] = cw;
         u.crop[3] = ch;
         if (s.hasAlpha) u.iparams[3] |= 2;  // blend by the image's own alpha too
+        // A soft picture gains nothing from the sharper (and dearer) way of enlarging.
+        if (sc.type == SourceType::Effect && s.w * s.h <= effects::kSoft) u.iparams[3] |= 8;
         renderer_.drawTextured(s.tex[s.current], u);
         drawTitle(sc, s);
     }
@@ -822,6 +825,110 @@ const Engine::ImageTex* Engine::fallbackFor(const Layout& layout, const SourceCo
     const std::string& name = w && !w->fallbackImage.empty() ? w->fallbackImage : layout.fallbackImage;
     auto it = name.empty() ? fallbacks_.end() : fallbacks_.find(name);
     return it != fallbacks_.end() && it->second.uploaded ? &it->second : nullptr;
+}
+
+// Animated backgrounds. Drawn at up to 30 pictures a second and at the effect's own size at most
+// (effects.hpp), then enlarged: on a canvas of several screens that is a small part of the work of
+// drawing every pixel. Hidden ones aren't drawn and hold still.
+//
+// One effect stays on for `everyMinutes` when several take turns, else 20 minutes; then the next
+// one (or the same one from its start) fades in over it. Starting over keeps the movement smooth:
+// the clock reaches the GPU as a float, which gets too coarse for even motion after some hours.
+constexpr double kEffectFadeS = 3.0, kEffectFirstFadeS = 1.0, kEffectRunS = 20 * 60;
+
+void Engine::drawEffectSource(SourceState& s, bool shown, double fps, uint64_t frameId, double seconds, json& st) {
+    const EffectLook& look = s.cfg.effect;
+    const int every = std::max(1, static_cast<int>(std::lround(fps / 30.0)));
+    st["inputFps"] = shown ? renderRate_.rate() / every : 0.0;
+    st["status"] = !shown ? "hidden (not drawn)" : "ok";
+    if (s.fxAt < 0) s.fxAt = seconds;
+    if (!shown) {
+        s.fxAt = seconds;
+        return;
+    }
+    // Every second frame of a 60 fps canvas; always the first one, so there's a picture at once.
+    if (s.hasFrame && frameId % static_cast<uint64_t>(every) != 0) return;
+    const double dt = std::clamp(seconds - s.fxAt, 0.0, 0.25);
+    s.fxAt = seconds;
+    s.fx.clock += dt * look.speed;
+    s.fxNext.clock += dt * look.speed;
+    s.fxAge += dt;
+
+    const bool turns = look.cycle.size() > 1;
+    // What should be on: the chosen effect, or while they take turns whichever is showing.
+    std::string want = look.id;
+    if (turns && !s.fx.id.empty() && std::find(look.cycle.begin(), look.cycle.end(), s.fx.id) != look.cycle.end()) want = s.fx.id;
+    std::string after = want;
+    if (turns) {
+        auto it = std::find(look.cycle.begin(), look.cycle.end(), want);
+        after = it == look.cycle.end() || ++it == look.cycle.end() ? look.cycle.front() : *it;
+    }
+    // One that can't be drawn is passed over, so the turns go on.
+    std::string error;
+    for (size_t i = 0; turns && i < look.cycle.size() && renderer_.effectState(after, error) < 0; ++i) {
+        auto it = std::find(look.cycle.begin(), look.cycle.end(), after);
+        after = ++it == look.cycle.end() ? look.cycle.front() : *it;
+    }
+    if (s.fxNext.id.empty()) {
+        const bool over = !s.fx.id.empty() && s.fxAge >= (turns ? look.everyMinutes * 60.0 : kEffectRunS);
+        const std::string next = s.fx.id != want ? want : over ? after : "";
+        if (!next.empty()) {
+            int ready = renderer_.effectState(next, error);
+            if (ready > 0) s.fxNext = {next, 0.0}, s.fxFade = 0;
+            else if (ready == 0) st["status"] = "getting ready";
+            else {
+                st["status"] = error;
+                if (turns && s.fx.id.empty()) s.fxNext = {after, 0.0}, s.fxFade = 0;  // `after` was checked above
+            }
+        }
+    }
+    if (!s.fxNext.id.empty()) {
+        s.fxFade += dt;
+        if (s.fxFade >= (s.fx.id.empty() ? kEffectFirstFadeS : kEffectFadeS)) {
+            s.fx = s.fxNext;
+            s.fxNext = {};
+            s.fxAge = 0;
+        }
+    }
+
+    // The texture: the source's shape, at most as large as what it shows is drawn.
+    int most = effects::kSoft;
+    for (auto* r : {&s.fx, &s.fxNext})
+        if (const effects::Effect* e = effects::find(r->id)) most = std::max(most, e->maxPixels);
+    const double shrink = std::min(1.0, std::sqrt(double(most) / (double(s.cfg.rect.w) * s.cfg.rect.h)));
+    const int w = std::max(2, static_cast<int>(s.cfg.rect.w * shrink)) & ~1, h = std::max(2, static_cast<int>(s.cfg.rect.h * shrink)) & ~1;
+    if (!s.texCount || s.w != w || s.h != h) {
+        for (int i = 0; i < s.texCount; ++i) renderer_.destroyTexture(s.tex[i]);
+        s.tex[0] = renderer_.createTexture(w, h, TexUsage::RenderTarget);
+        s.texCount = 1;
+        s.current = 0;
+        s.w = w;
+        s.h = h;
+    }
+    const float black[4] = {0.f, 0.f, 0.f, 1.f};
+    auto draw = [&](const EffectRun& r, float opacity) {
+        const effects::Effect* e = effects::find(r.id);
+        if (!e || opacity <= 0.f || renderer_.effectState(r.id, error) <= 0) return;
+        Uniforms u = makeUniforms(0, 0, float(w), float(h));
+        u.fparams[0] = static_cast<float>(r.clock);
+        u.fparams[1] = look.brightness;
+        u.fparams[3] = opacity;
+        float* to[3] = {u.bg, u.grade0, u.grade1};
+        for (size_t i = 0; i < 3; ++i) {
+            const auto& c = look.colors.size() == 3 ? look.colors[i] : e->colors[i];
+            std::copy(c.begin(), c.end(), to[i]);
+        }
+        renderer_.drawEffect(r.id, u);
+    };
+    renderer_.beginPass(s.tex[0], black);
+    draw(s.fx, 1.f);
+    const double k = std::clamp(s.fxFade / (s.fx.id.empty() ? kEffectFirstFadeS : kEffectFadeS), 0.0, 1.0);
+    draw(s.fxNext, static_cast<float>(k * k * (3.0 - 2.0 * k)));
+    renderer_.endPass();
+    s.hasFrame = true;
+    st["width"] = w;
+    st["height"] = h;
+    st["effect"] = !s.fxNext.id.empty() ? s.fxNext.id : s.fx.id;
 }
 
 void Engine::updateSources(const Layout& layout, const std::set<std::string>& needed, uint64_t frameId, double seconds) {
@@ -916,6 +1023,8 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
             renderer_.beginPass(s.tex[0], nullptr);
             renderer_.drawTestPattern(u);
             renderer_.endPass();
+        } else if (s.cfg.type == SourceType::Effect) {
+            drawEffectSource(s, needed.count(id) > 0, idle_ ? kIdleFps : layout.frameRate, frameId, seconds, st);
         } else if (s.cfg.type == SourceType::Ndi || s.cfg.type == SourceType::Capture) {
             if (!s.rx) {
                 st["status"] = s.cfg.type == SourceType::Capture ? s.error : ndi_ ? "receiver failed" : "NDI unavailable";

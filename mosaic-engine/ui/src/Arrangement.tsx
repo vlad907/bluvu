@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { dialog, toast } from "./Dialogs";
+import { EffectPicker } from "./Effects";
 import { api, type ControlInfo, type Playlist, type SlotContent, type Wall } from "./api";
 
 // The control summary (what control systems read), refreshed every few seconds.
@@ -16,7 +17,7 @@ export function useControl(): [ControlInfo | null, () => void] {
   return [info, load];
 }
 
-const valueOf = (c: SlotContent) => (c.ndiName ? `ndi:${c.ndiName}` : c.playlist ? `playlist:${c.playlist}` : c.video ? `video:${c.video}` : "");
+const valueOf = (c: SlotContent) => (c.ndiName ? `ndi:${c.ndiName}` : c.playlist ? `playlist:${c.playlist}` : c.video ? `video:${c.video}` : c.effect ? `effect:${c.effect.id}` : "");
 const contentOf = (v: string): SlotContent =>
   v.startsWith("ndi:") ? { ndiName: v.slice(4) } : v.startsWith("playlist:") ? { playlist: v.slice(9) } : v.startsWith("video:") ? { video: v.slice(6) } : {};
 
@@ -27,7 +28,7 @@ export function ContentSelect({ value, info, empty, onChange }: { value: SlotCon
   return (
     <select value={v} onChange={(e) => onChange(contentOf(e.target.value))}>
       <option value="">{empty}</option>
-      {v && !known && <option value={v}>{value.ndiName ? `${value.ndiName} (not on the network)` : value.playlist ? `Playlist: ${value.playlist} (missing)` : `Video: ${value.video}`}</option>}
+      {v && !known && <option value={v}>{value.ndiName ? `${value.ndiName} (not on the network)` : value.playlist ? `Playlist: ${value.playlist} (missing)` : value.effect ? "Animated background" : `Video: ${value.video}`}</option>}
       <optgroup label="NDI streams">
         {info.ndi.streams.map((n) => (
           <option key={n} value={`ndi:${n}`}>
@@ -121,7 +122,7 @@ export function BackgroundSettings({ onChanged, onError }: { onChanged: () => vo
       <div className="list-head">
         <h3>Background</h3>
       </div>
-      <small className="muted">One stream or playlist under the whole canvas. Groups that are switched off, and gaps between groups, show it.</small>
+      <small className="muted">One stream, playlist or animation under the whole canvas. Groups that are switched off, and gaps between groups, show it.</small>
       <label className="toggle">
         <input type="checkbox" checked={bg.on} disabled={!bg.chosen} onChange={(e) => run(api.setBackground({ on: e.target.checked, transitionMs: 500 }))} />
         Background on
@@ -130,6 +131,7 @@ export function BackgroundSettings({ onChanged, onError }: { onChanged: () => vo
         <span>Plays</span>
         <ContentSelect value={bg} info={info} empty="Pick a stream or playlist…" onChange={(c) => (c.ndiName || c.playlist || c.video) && run(api.setBackground({ ...c, on: true, transitionMs: 500 }))} />
       </label>
+      <EffectPicker value={bg.effect} onChange={(effect) => run(api.setBackground({ effect, on: true, transitionMs: bg.effect ? 0 : 1000 }))} />
 
       <div className="list-head">
         <h3>Playlists</h3>

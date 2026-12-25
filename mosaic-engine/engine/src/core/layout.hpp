@@ -16,9 +16,20 @@ struct Rect {
 };
 
 enum class ScaleMode { Stretch, Fit, Fill };
-enum class SourceType { TestPattern, Ndi, Solid, Image, Video, Capture };
+enum class SourceType { TestPattern, Ndi, Solid, Image, Video, Capture, Effect };
 // Wire format of an output. UYVY is NDI's native 4:2:2 format (half the bytes of BGRA).
 enum class PixelFormat { Uyvy, Bgra };
+
+// An animated background: a picture the GPU draws itself (render/effects.hpp), so it needs no file,
+// no decoding and no NDI stream.
+struct EffectLook {
+    std::string id;                              // which effect ("" = none)
+    std::vector<std::array<float, 3>> colors;    // three colours, 0..1; empty = the effect's own
+    float speed = 1.f;                           // 0.1..4
+    float brightness = 1.f;                      // 0.1..1.5
+    std::vector<std::string> cycle;              // two or more: these take turns, starting with id
+    float everyMinutes = 5.f;                    // how long each one stays, 0.2..240
+};
 
 struct SourceConfig {
     std::string id;
@@ -29,6 +40,7 @@ struct SourceConfig {
     std::string video;                        // for SourceType::Video: a file in the media folder
     std::string playlist;                     // for SourceType::Video: a folder in the media folder instead; its videos play one after another, in name order, and start over
     std::string device;                       // for SourceType::Capture: the capture device's name (GET /api/capture)
+    EffectLook effect;                        // for SourceType::Effect
     bool loop = true;                         // video: start again at the end (else hold the last frame)
     bool playing = true;                      // video: false = paused
     Rect rect;                                // placement on the canvas, in canvas pixels
@@ -141,10 +153,11 @@ struct Arrangement {
 };
 
 // What a slot (or the background) plays: one of an NDI stream, a playlist (a folder of videos
-// in the media folder) or a single video file. All empty = nothing.
+// in the media folder), a single video file or an animated background. All empty = nothing.
 struct SlotContent {
     std::string ndiName, playlist, video;
-    bool empty() const { return ndiName.empty() && playlist.empty() && video.empty(); }
+    EffectLook effect;  // an animated background, when its id is set
+    bool empty() const { return ndiName.empty() && playlist.empty() && video.empty() && effect.id.empty(); }
 };
 
 // A saved arrangement of sources that can be recalled without touching outputs.
@@ -262,6 +275,9 @@ Layout defaultLayout();
 
 void to_json(nlohmann::json& j, const Rect& r);
 void from_json(const nlohmann::json& j, Rect& r);
+void to_json(nlohmann::json& j, const EffectLook& e);
+// Partial updates allowed; a plain string is the effect's id. Colours as [r, g, b] (0..1) or "#rrggbb".
+void from_json(const nlohmann::json& j, EffectLook& e);
 void to_json(nlohmann::json& j, const SourceConfig& s);
 void from_json(const nlohmann::json& j, SourceConfig& s);
 void to_json(nlohmann::json& j, const OutputConfig& o);

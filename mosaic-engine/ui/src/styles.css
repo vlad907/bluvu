@@ -338,3 +338,14 @@ button.danger.solid:hover { background: #ff6b6b; }
 .audio-meter i { display: block; height: 100%; background: var(--accent); transition: width .15s linear; }
 .audio-meter i.warm { background: var(--warn); }
 .audio-meter i.hot { background: var(--danger, #e5484d); }
+
+/* Settings → Canvas: animated backgrounds */
+.effects { display: flex; flex-direction: column; gap: 8px; margin: 6px 0 10px; }
+.effects > h3 { margin: 6px 0 0; }
+.effect-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 8px; }
+.effect { height: auto; padding: 0; flex-direction: column; align-items: stretch; gap: 0; overflow: hidden; background: var(--surface-2); }
+.effect canvas { width: 100%; height: auto; display: block; background: #000; }
+.effect span { padding: 5px 8px; font-size: 12px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.effect.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 1px var(--accent); }
+.effect-colors { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.effect-colors input { width: 36px; height: 26px; padding: 2px; }
