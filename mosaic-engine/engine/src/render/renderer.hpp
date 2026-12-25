@@ -97,6 +97,15 @@ public:
     // A pass renders into one texture; clearRGBA == nullptr keeps its contents.
     virtual void beginPass(TexId dst, const float* clearRGBA) = 0;
     virtual void drawTestPattern(const Uniforms&) = 0;
+    // Animated backgrounds (effects.hpp). An effect is compiled when first asked for, on another
+    // thread, so choosing one never holds up a frame: 0 = not ready yet, 1 = ready, -1 = `error`.
+    virtual int effectState(const std::string& id, std::string& error) {
+        (void)id;
+        error = "animated backgrounds aren't available on this GPU backend";
+        return -1;
+    }
+    // Draws a ready effect into dstRect, blended by its opacity (fparams[3]).
+    virtual void drawEffect(const std::string& id, const Uniforms&) { (void)id; }
     virtual void drawTextured(TexId src, const Uniforms&) = 0;
     // Like drawTextured for an output of sizes[2] x sizes[3] pixels, but writes it
     // packed as UYVY 4:2:2 into the pass target, which is half as wide (one pass, no BGRA copy).

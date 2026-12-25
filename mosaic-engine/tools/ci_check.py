@@ -604,6 +604,58 @@ with tempfile.TemporaryDirectory() as tmp:
             check(wait_for(lambda: close(left(), (255, 0, 0), 40) or close(left(), (0, 0, 255), 40), timeout=20, every=0.1), f"a playlist plays in a slot {left()}")
         else:
             print("  skip playlist playback: this machine can't decode the test clip", flush=True)
+
+        print("animated backgrounds:", flush=True)
+        fx = json.loads(get("/api/effects")[1])
+        ids = [e["id"] for e in fx["effects"]]
+        check(len(ids) == len(set(ids)) >= 10 and all(e["code"] and len(e["colors"]) == 3 for e in fx["effects"]), f"they are listed with their code and colours ({len(ids)})")
+        check(refused("/api/background", {"effect": "no-such-effect"}), "one that doesn't exist is refused")
+        call("POST", "/api/walls/ultra/clear")
+        shown = lambda: next((x for x in json.loads(get("/api/sources")[1])["sources"] if x["id"] == "background"), {}).get("status") or {}
+        # Only the background on this canvas, so it is what every output shows.
+        others = [x["id"] for x in json.loads(get("/api/layout")[1])["sources"] if x["id"] != "background" and x["enabled"]]
+        for x in others:
+            call("PATCH", f"/api/sources/{x}", {"enabled": False})
+        spread = lambda img: (lambda v: max(v) - min(v))([sum(pixel(img, x, y)) for x in range(20, img[0] - 20, 97) for y in range(20, img[1] - 20, 83)])
+        slow = []
+        for e in ids:
+            t0 = time.time()
+            bg = call("POST", "/api/background", {"effect": e})
+            ready = wait_for(lambda: shown().get("effect") == e and shown().get("status") == "ok", timeout=60, every=0.1)
+            slow.append((round(time.time() - t0, 1), e))
+            seen = wait_for(lambda: spread(frame("out-3")) > 40, timeout=20)  # the pour starts with an empty glass
+            check(bg["effect"]["id"] == e and ready and seen, f"{e} compiles and draws a picture ({shown().get('status')}, {shown().get('width')}x{shown().get('height')})")
+            try:  # to look at afterwards (kept with the run); a slow software renderer may not answer in time
+                jpg = get("/api/outputs/out-3/snapshot.jpg")[1]
+                with open(os.path.join(args.out, f"effect-{e}.jpg"), "wb") as f:
+                    f.write(jpg)
+            except Exception as ex:
+                print(f"  (no snapshot of {e}: {ex})", flush=True)
+        print(f"  slowest to get ready: {sorted(slow)[-3:]}", flush=True)
+        a = frame("out-3")[2]
+        check(wait_for(lambda: frame("out-3")[2] != a, timeout=10), "it moves")
+        red = call("POST", "/api/background", {"effect": {"id": "dots", "colors": ["#ff0000", "#ff0000", "#ff0000"]}})
+        check(red["effect"]["colors"] == ["#ff0000"] * 3, "colours are kept as given")
+        def only_red():
+            img = frame("out-3")
+            pts = [pixel(img, x, y) for x in range(20, img[0] - 20, 41) for y in range(20, img[1] - 20, 37)]
+            return max(p[0] for p in pts) > 120 and max(max(p[1], p[2]) for p in pts) < 24
+        check(wait_for(only_red, timeout=20), "and drawn in them")
+        bg = call("POST", "/api/background", {"effect": {"cycle": ["silk", "liquid", "no-such-effect"], "everyMinutes": 0.2}})
+        check(bg["effect"]["id"] == "silk" and bg["effect"]["cycle"] == ["silk", "liquid"], f"several take turns, ones this version doesn't have left out ({bg['effect']})")
+        seen, t0 = [], time.time()
+        def turn():
+            now_on = shown().get("effect")
+            if now_on in ("silk", "liquid") and (not seen or seen[-1] != now_on):
+                seen.append(now_on)
+            return len(seen) >= 3
+        wait_for(turn, timeout=60)
+        check(seen[:3] in (["silk", "liquid", "silk"], ["liquid", "silk", "liquid"]), f"and one follows the other ({seen}, {time.time() - t0:.0f} s, {shown()})")
+        call("POST", "/api/background", {"on": False})
+        check(wait_for(lambda: "hidden" in shown().get("status", ""), timeout=10), "switched off, it isn't drawn")
+        for x in others:
+            call("PATCH", f"/api/sources/{x}", {"enabled": True})
+
         call("DELETE", "/api/sources/background")
         call("DELETE", "/api/walls/ultra?outputs=delete")
         call("DELETE", "/api/playlists/Loop/a.mp4")

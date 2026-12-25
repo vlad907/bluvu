@@ -74,6 +74,11 @@ public:
     bool snapshotBgra(const std::string& outputId, std::vector<uint8_t>& bgra, int& w, int& h, uint64_t& frameId);
 
 private:
+    // One animated background being shown: which, and how far into its movement it is.
+    struct EffectRun {
+        std::string id;
+        double clock = 0;  // seconds of movement (runs at the chosen speed)
+    };
     struct SourceState {
         SourceConfig cfg;
         TexId tex[3] = {0, 0, 0};
@@ -84,6 +89,10 @@ private:
         bool gotFrame = false;   // a frame has arrived, drawn or not (inputs that aren't on screen aren't copied to the GPU)
         int seenW = 0, seenH = 0;  // size of the newest frame that arrived
         bool patternDrawn = false;  // test pattern: texture holds a drawn frame
+        // Animated background: the one showing, the one fading in over it (id "" = none), how long
+        // the first has been on and how far the fade is, in seconds, and when it was last moved on.
+        EffectRun fx, fxNext;
+        double fxAge = 0, fxFade = 0, fxAt = -1;
         std::vector<uint8_t> pending;  // image: decoded pixels waiting for upload
         bool hasAlpha = false;         // image: has transparent pixels (drawn blended)
         std::string error;             // image: why it couldn't be loaded
@@ -156,6 +165,7 @@ private:
     void updateSources(const Layout& layout, const std::set<std::string>& needed, uint64_t frameId, double seconds);
     void updateTitles(const Layout& layout, const std::set<std::string>& needed);
     void drawTitle(const SourceConfig& sc, const SourceState& s);
+    void drawEffectSource(SourceState& s, bool shown, double fps, uint64_t frameId, double seconds, nlohmann::json& st);
     void renderCanvas(const Layout& layout, const std::set<std::string>& needed, Clock::time_point tick);
     void renderPreviews(const Layout& layout);
     void destroySource(SourceState& s);
