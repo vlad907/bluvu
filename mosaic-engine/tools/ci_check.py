@@ -643,14 +643,14 @@ with tempfile.TemporaryDirectory() as tmp:
         check(wait_for(only_red, timeout=20), "and drawn in them")
         bg = call("POST", "/api/background", {"effect": {"cycle": ["silk", "flag", "no-such-effect"], "everyMinutes": 0.2}})
         check(bg["effect"]["id"] == "silk" and bg["effect"]["cycle"] == ["silk", "flag"], f"several take turns, ones this version doesn't have left out ({bg['effect']})")
-        seen = []
+        seen, t0 = [], time.time()
         def turn():
             now_on = shown().get("effect")
             if now_on in ("silk", "flag") and (not seen or seen[-1] != now_on):
                 seen.append(now_on)
             return len(seen) >= 3
         wait_for(turn, timeout=60)
-        check(seen[:3] in (["silk", "flag", "silk"], ["flag", "silk", "flag"]), f"and one follows the other ({seen})")
+        check(seen[:3] in (["silk", "flag", "silk"], ["flag", "silk", "flag"]), f"and one follows the other ({seen}, {time.time() - t0:.0f} s, {shown()})")
         call("POST", "/api/background", {"on": False})
         check(wait_for(lambda: "hidden" in shown().get("status", ""), timeout=10), "switched off, it isn't drawn")
         for x in others:

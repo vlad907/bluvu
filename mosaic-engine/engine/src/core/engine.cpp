@@ -848,11 +848,12 @@ void Engine::drawEffectSource(SourceState& s, bool shown, double fps, uint64_t f
     }
     // Every second frame of a 60 fps canvas; always the first one, so there's a picture at once.
     if (s.hasFrame && frameId % static_cast<uint64_t>(every) != 0) return;
-    const double dt = std::clamp(seconds - s.fxAt, 0.0, 0.25);
+    // Turns and fades go by the time that passed; the movement doesn't jump after a held-up frame.
+    const double passed = std::max(0.0, seconds - s.fxAt), dt = std::min(passed, 0.25);
     s.fxAt = seconds;
     s.fx.clock += dt * look.speed;
     s.fxNext.clock += dt * look.speed;
-    s.fxAge += dt;
+    s.fxAge += passed;
 
     const bool turns = look.cycle.size() > 1;
     // What should be on: the chosen effect, or while they take turns whichever is showing.
@@ -883,7 +884,7 @@ void Engine::drawEffectSource(SourceState& s, bool shown, double fps, uint64_t f
         }
     }
     if (!s.fxNext.id.empty()) {
-        s.fxFade += dt;
+        s.fxFade += passed;
         if (s.fxFade >= (s.fx.id.empty() ? kEffectFirstFadeS : kEffectFadeS)) {
             s.fx = s.fxNext;
             s.fxNext = {};
