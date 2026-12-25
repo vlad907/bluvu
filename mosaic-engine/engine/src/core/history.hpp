@@ -29,6 +29,9 @@ struct HistoryState {
     std::map<std::string, Slow> slow;      // canvas id -> behind since
     std::map<std::string, Slow> shortInputs;  // input name -> delivering too few frames since
     std::set<std::string> seenFreezes;     // receiver host + when + what: already recorded
+    double since = -1;                     // the first snapshot (the engine started just before)
+    bool startChecked = false;             // the screens were looked over after that
+    std::map<std::string, double> unwatched;  // canvas + output that a screen should show and nothing is connected to, since
     std::set<std::string> flags;           // conditions that are on now (hot GPU, screens apart, busy CPU)
 };
 
@@ -68,7 +71,10 @@ private:
 //    canvases:  [{id, name, up, fps, target, gpuMs, restarts, error, syncMs,
 //                 outputs: [{id, name, kind: ndi|display, fps, conn, dropped, open, error}]}],
 //    receivers: [{host, name, online, version, fps, hz, spreadMs, gpuTempC, gpuTempLimitC, gpuTempTargetC, gpuThrottledPct, gpuThrottle: [why], freezesTotal,
-//                 freezes: [{at, cause, detail, ms}]}]}
+//                 freezes: [{at, cause, detail, ms}],
+//                 shows: [{index, canvas, output, name, wrong, checked, reconnects, playing}]}]}
+//                 (shows: what each screen should show; wrong: the output arriving there instead;
+//                 checked: false from a receiver too old to say. Missing while the PC is stopped.)
 // Each event is {kind, where, text} plus what belongs to it.
 std::vector<nlohmann::json> deriveEvents(const nlohmann::json& prev, const nlohmann::json& cur, HistoryState& state);
 

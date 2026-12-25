@@ -312,7 +312,10 @@ async function refreshStatus() {
     $("procs").style.color = status.process_count >= expected ? "var(--ok)" : "var(--warn)";
     $("lastCheck").textContent = status.last_check || "pending";
     $("enforce").checked = !!status.enforce_mapping;
-    $("btnRestart").hidden = !status.processes_managed;
+    const ours = status.player === "mosaic";
+    $("btnRestart").hidden = !status.processes_managed && !ours;
+    $("btnRestart").textContent = ours ? "Restart player" : "Restart monitors";
+    $("btnSnap").hidden = ours; // it moves Studio Monitor windows
     $("exeBanner").hidden = !status.processes_managed || !!status.exe_path;
     $("exeRoots").textContent = (status.exe_search_roots || []).join(", ") || "Program Files";
     const ep = status.endpoint || {};
@@ -419,8 +422,9 @@ $("btnSnap").onclick = async () => {
   refreshStatus(); refreshLog();
 };
 $("btnRestart").onclick = async () => {
-  if (!confirm("Kill and relaunch all Studio Monitor instances? The wall will go black for a few seconds.")) return;
-  try { await api("/api/restart", { method: "POST" }); toast("Restarting monitors…"); }
+  const what = status.player === "mosaic" ? "the Mosaic player" : "all Studio Monitor instances";
+  if (!confirm(`Close and restart ${what}? This PC's screens go black for a few seconds.`)) return;
+  try { await api("/api/restart", { method: "POST" }); toast("Restarting…"); }
   catch (e) { toast(e.message); }
 };
 $("enforce").onchange = (e) => api("/api/settings", { method: "POST", body: { enforce_mapping: e.target.checked } });

@@ -155,7 +155,7 @@ dashboard (videowall.py) ── supervises it like Studio Monitor today, pushes 
 ## How the alignment works
 
 **Inputs.** Every engine output frame already carries:
-- the engine frame id, in NDI metadata (`<mosaic frame_id="N"/>`)
+- the engine frame id, in NDI metadata (`<mosaic frame_id="N" output="Mosaic_Output_01"/>`)
 - the same NDI `timecode` on every output of a frame
 - the sender's NDI `timestamp`
 
@@ -331,3 +331,18 @@ Uploads: the four 4K pictures are copied to the GPU on four threads at once (abo
   - each PC's GPU, and whether Eyefinity is available
   - whether the displays all run at 60 Hz
   - a slow-motion film of the frame-number strip across the current Studio Monitor setup (the baseline to beat)
+
+## Is every screen on its own stream?
+
+When the media server starts again its streams come back at other network ports, and a receiver
+can end up on a neighbour's stream: the picture is wrong while everything reads as fine. So each
+frame also names the output it is, and:
+
+- the receiver compares that with the stream it asked for, and connects again when it differs (twice
+  at most, then it says so and leaves it; it tries again once the stream has been away and back)
+- the editor shows such a screen as playing the other stream, and the history names it
+- the history says when nothing is connected to an output a screen should be showing
+- once after the engine starts, the history says that every screen is right, or which aren't
+
+It needs both sides new enough: with an older engine or receiver only the connections are checked,
+and two screens that swapped streams look right there.

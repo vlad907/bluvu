@@ -11,6 +11,7 @@ Run with pythonw.exe on Windows so no console window appears.
 """
 
 import glob
+import html
 import json
 import logging
 import logging.handlers
@@ -1245,6 +1246,20 @@ def start_receiver():
     return False
 
 
+def restart_player(reason):
+    """The dashboard's restart button: whichever player this PC uses. With the Mosaic Receiver no
+    Studio Monitor may be opened: they'd cover it, each with the whole picture."""
+    if not receiver_mode():
+        return restart_all(reason)
+    log.warning("Restarting the Mosaic Receiver: %s", reason)
+    if processes_managed():
+        with action_lock:
+            kill_all_instances()  # any left over the receiver's windows
+    stop_receiver()
+    receiver_state["last_start"] = 0  # asked for: no waiting since the last start
+    sync_receiver()
+
+
 def stop_receiver():
     proc = receiver_state["proc"]
     receiver_state["proc"] = None
@@ -1352,8 +1367,11 @@ def receiver_panels():
     for i, d in enumerate(cfg("receiver_displays") or [], start=1):
         st = shown.get(d.get("index")) or {}
         ok = st.get("status") in ("ok", "blank")  # blank: a screen switched off from the control panel, showing black as asked
+        # Another output's picture is arriving (the receiver compares the name in the frames):
+        # name it, so nothing takes this screen for right.
+        wrong = "%s (%s)" % (d["stream"].split(" (")[0], html.unescape(st["wrongStream"])) if st.get("wrongStream") else ""
         out.append({"index": i, "port": RECEIVER_PORT, "name": d.get("label") or "Display %d" % i, "screen": d.get("screen", ""),
-                    "ndi_source": d["stream"], "playing": d["stream"] if ok else "", "reachable": bool(status),
+                    "ndi_source": d["stream"], "playing": d["stream"] if ok else wrong, "reachable": bool(status),
                     "status": st.get("status", "receiver not running"), "frame": st.get("shownFrameId", 0)})
     return out, status
 
@@ -2355,6 +2373,8 @@ class Handler(BaseHTTPRequestHandler):
                 with action_lock:
                     results = apply_all()
                 self.send_json({"results": [{"ok": ok, "message": m} for ok, m in results]})
+            elif path == "/api/snap" and receiver_mode():
+                self.send_json({"error": "The Mosaic Receiver places its own windows; choose the screens in the mosaic editor"}, 400)
             elif path == "/api/snap":
                 # Forget saved screens and re-detect from where each window is right now.
                 with config_lock:
@@ -2366,10 +2386,10 @@ class Handler(BaseHTTPRequestHandler):
                     results = apply_all()
                 self.send_json({"results": [{"ok": ok, "message": m} for ok, m in results]})
             elif path == "/api/restart":
-                if not processes_managed():
+                if not processes_managed() and not receiver_mode():
                     self.send_json({"error": "Process management is disabled"}, 400)
                     return
-                run_in_background(restart_all, "requested from dashboard")
+                run_in_background(restart_player, "requested from dashboard")
                 self.send_json({"ok": True})
             elif path == "/api/mosaic/restart":
                 if mosaic_remote_host():

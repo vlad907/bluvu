@@ -727,6 +727,17 @@ with tempfile.TemporaryDirectory() as tmp:
         check(r["endpoint"]["player"] == "mosaic", "the check-in tells the PC to use the Mosaic Receiver")
         e = next(x for x in json.loads(get("/api/endpoints")[1])["endpoints"] if x["id"] == "wall-pc")
         check(e["receiver"]["spreadMax10s"] == 0 and e["displays"][0]["shownFrameId"] == 1234, "the receiver's sync status reaches the editor")
+        own = e["displays"][0]["stream"]
+        report = lambda wrong, playing: call("POST", "/api/endpoints/checkin", {"host": "wall-pc", "screens": [], "panels": [{"index": 1, "reachable": True, "playing": playing}],
+                                             "receiver": {"displays": [{"index": 1, "shownFrameId": 1, "wrongStream": wrong, "reconnects": 0}]}})
+        shown = lambda: next(x for x in json.loads(get("/api/endpoints")[1])["endpoints"] if x["id"] == "wall-pc")["displays"][0]
+        report("Another_Output", "PC (Another_Output)")
+        d = shown()
+        check(d["ok"] is False and d["wrongStream"] == "Another_Output", "a screen getting another output's stream isn't reported as playing")
+        said = lambda: any("instead of its own stream" in x.get("text", "") for x in json.loads(get("/api/system/history?tail=400")[1])["lines"])
+        check(wait_for(lambda: report("Another_Output", "PC (Another_Output)") and said(), timeout=20, every=1), "and the history says which screen, and what it shows")
+        report("", own)
+        check(shown()["ok"] is True, "back on its own stream, it reads as playing")
 
         print("switching one screen of a PC off (black), the PC stays on:", flush=True)
         e = call("POST", "/api/endpoints/wall-pc/displays/2/blank", {"on": True})

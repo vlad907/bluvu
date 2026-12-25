@@ -34,9 +34,22 @@ namespace mosaic {
 
 namespace {
 
+// For an XML attribute (the receiver compares it as sent: receiver/src/stream_check.hpp).
+std::string escapeAttribute(const std::string& s) {
+    std::string out;
+    for (char c : s) {
+        if (c == '&') out += "&amp;";
+        else if (c == '<') out += "&lt;";
+        else if (c == '>') out += "&gt;";
+        else if (c == '"') out += "&quot;";
+        else out += c;
+    }
+    return out;
+}
+
 class NdiSender final : public VideoSink {
 public:
-    explicit NdiSender(NDIlib_send_instance_t inst) : inst_(inst) {}
+    NdiSender(NDIlib_send_instance_t inst, const std::string& name) : inst_(inst), name_(escapeAttribute(name)) {}
     ~NdiSender() override {
         flush();
         NDIlib_send_destroy(inst_);
@@ -47,10 +60,11 @@ public:
 
     void send(const VideoFrameView& f) override {
         // Metadata carries the engine frame id so receivers/tools can verify
-        // that every output came from the same rendered frame. It must stay
+        // that every output came from the same rendered frame, and which output it
+        // is, so a receiver notices it was connected to another one. It must stay
         // valid as long as the frame, hence two alternating strings.
         std::string& meta = meta_[next_ ^= 1];
-        meta = "<mosaic frame_id=\"" + std::to_string(f.frameId) + "\"/>";
+        meta = "<mosaic frame_id=\"" + std::to_string(f.frameId) + "\" output=\"" + name_ + "\"/>";
 
         NDIlib_video_frame_v2_t v;
         v.xres = f.width;
@@ -76,6 +90,7 @@ public:
 
 private:
     NDIlib_send_instance_t inst_;
+    std::string name_;
     std::string meta_[2];
     int next_ = 0;
 };
@@ -332,7 +347,7 @@ public:
         desc.clock_audio = false;
         NDIlib_send_instance_t inst = NDIlib_send_create(&desc);
         if (!inst) return nullptr;
-        return std::make_unique<NdiSender>(inst);
+        return std::make_unique<NdiSender>(inst, streamName);
     }
 
     std::unique_ptr<NdiReceiver> createReceiver(const std::string& sourceName) override {

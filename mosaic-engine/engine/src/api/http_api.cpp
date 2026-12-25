@@ -680,6 +680,11 @@ struct HttpApi::Impl {
                     d["windowsLateMs"] = r.value("windowsLateMs", 0.0);
                     d["heldRefreshes"] = r.value("heldRefreshes", 0);
                     if (r.contains("timed")) d["timed"] = r["timed"];  // absent: a receiver older than this
+                    if (r.contains("wrongStream")) {
+                        d["wrongStream"] = r.value("wrongStream", "");
+                        d["reconnects"] = r.value("reconnects", 0);
+                        d["gaveUp"] = r.value("gaveUp", false);
+                    }
                 }
             d["ok"] = j["online"].get<bool>() && d.value("reachable", false) && d.contains("stream") &&
                       d.value("playing", "") == d.value("stream", "");
@@ -823,6 +828,18 @@ struct HttpApi::Impl {
                     r["freezesTotal"] = rx.value("freezesTotal", 0);
                     r["gapsAbsorbed"] = rx.value("gapsAbsorbed", 0);
                     r["freezes"] = rx.value("freezes", json::array());
+                }
+                // What each screen should show and whether it does (history.cpp: the self-checks).
+                // Not while the PC is stopped for remote support or its screens show their numbers.
+                if (e.player == "mosaic" && pausedLeft(e.host) <= 0 && identifyLeft(e.host) <= 0) {
+                    json view = endpointView(*l, e, {});
+                    json shows = json::array();
+                    for (auto& d : view["displays"]) {
+                        if (!d.contains("ndiName") || d.value("blank", false) || !d.value("enabled", true)) continue;
+                        shows.push_back({{"index", d["index"]}, {"canvas", id}, {"output", d["output"]}, {"name", d.value("label", "")}, {"wrong", d.value("wrongStream", "")},
+                                         {"checked", d.contains("wrongStream")}, {"reconnects", d.value("reconnects", 0)}, {"playing", !d.value("playing", "").empty()}});
+                    }
+                    r["shows"] = shows;
                 }
                 if (online && gpu.is_object() && gpu.contains("tempC") && gpu["tempC"].is_number()) {
                     r["gpuTempC"] = gpu.value("tempC", 0.0);

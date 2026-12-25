@@ -55,7 +55,7 @@ expected, the fix stays inside `ndi_sdk.cpp`.
   per frame is unavoidable, and the design keeps it to exactly one.
 - **Timing:** `clock_video = false`, so the engine paces frames itself. Every
   output of a frame gets the same `timecode`, plus metadata
-  `<mosaic frame_id="N"/>` so tools can check frame alignment.
+  `<mosaic frame_id="N" output="Mosaic_Output_01"/>` so tools can check frame alignment.
 - **Receive:** one connection and one thread per stream, shared by every canvas and source that
   shows it. It calls `NDIlib_recv_capture_v3` with `NDIlib_recv_color_format_UYVY_BGRA`: streams
   without transparency arrive as UYVY (NDI's native format, no conversion on the CPU) and are

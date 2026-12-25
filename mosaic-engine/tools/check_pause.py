@@ -153,6 +153,23 @@ try:
     vw.watchdog_tick()
     check(stopped and held and wait_for(up), "with the engine away it starts again by itself when the time is up")
 
+    # The dashboard's own restart button: this player again, never Studio Monitors over it.
+    opened = []
+    vw.launch_instances = lambda n: opened.append(n)
+    vw.processes_managed, vw.kill_all_instances = (lambda: True), (lambda: opened.append("closed"))
+    before = vw.receiver_state["proc"].pid
+    vw.restart_player("test")
+    check(wait_for(up) and vw.receiver_state["proc"].pid != before, "the restart button starts the player again")
+    check(opened == ["closed"], "closes Studio Monitors left over it and opens none")
+
+    # A screen getting another output's stream (the receiver says which).
+    real, saved = vw.receiver_call, vw.config.get("receiver_displays")
+    vw.config["receiver_displays"] = [{"index": 1, "stream": "MEDIA (Out_07)", "label": "One"}]
+    vw.receiver_call = lambda *a, **k: {"displays": [{"index": 1, "status": "wrong stream", "wrongStream": "Out_11"}]}
+    panel = vw.receiver_panels()[0][0]
+    check(panel["playing"] == "MEDIA (Out_11)" and panel["reachable"], "a wrong stream is reported by its name, not as playing the right one")
+    vw.receiver_call, vw.config["receiver_displays"] = real, saved
+
     vw.config["paused_until"] = time.time() + 30 * 86400
     check(vw.paused_seconds() == 0, "an end time weeks away (the PC's clock jumped) doesn't keep it stopped")
 finally:

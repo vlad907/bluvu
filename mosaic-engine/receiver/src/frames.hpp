@@ -12,6 +12,8 @@
 #include <string>
 #include <utility>
 
+#include "stream_check.hpp"
+
 namespace mosaic::rx {
 
 using Clock = std::chrono::steady_clock;
@@ -126,7 +128,8 @@ class FrameInput {
 public:
     virtual ~FrameInput() = default;
     virtual StreamQueue& queue() = 0;
-    virtual std::string status() const = 0;  // "ok", "waiting for source", "NDI unavailable", …
+    virtual std::string status() const = 0;  // "ok", "waiting for source", "wrong stream", "NDI unavailable", …
+    virtual StreamCheck::State check() const { return {}; }  // whether it's the stream asked for
 };
 
 }  // namespace mosaic::rx
