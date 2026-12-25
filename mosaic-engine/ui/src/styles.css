@@ -247,6 +247,14 @@ button.icon-btn { background: transparent; color: var(--soft); }
 }
 .slice-label i { width: 5px; height: 5px; border-radius: 50%; flex: none; }
 .slice-label span { overflow: hidden; text-overflow: ellipsis; }
+/* Endpoints: frames in the colour of the PC that shows them, with its display numbers. */
+.slice.by-pc { cursor: pointer; }
+.slice.faded { opacity: .4; }
+.slice.mine { z-index: 2; border-width: 2.5px; }
+.pc-cell { position: absolute; border: 1px solid; display: flex; align-items: center; justify-content: center; container-type: size; pointer-events: none; }
+.pc-cell b { display: grid; place-items: center; min-width: 22px; height: 22px; border-radius: 11px; color: #0d0e10; font-size: 13px; font-weight: 700; }
+@container (max-width: 30px) or (max-height: 30px) { .pc-cell b { min-width: 14px; height: 14px; font-size: 10px; } }
+.swatch.pc { width: 10px; height: 26px; margin-left: auto; }
 /* Position and size: on the frame under the pointer, and as a tag below the chosen one. */
 .slice-size { display: none; position: absolute; left: 0; bottom: 0; padding: 1px 6px; border-radius: 0 5px 0 0; background: #0d0e10e0; color: #fff; font-size: 11px; white-space: nowrap; pointer-events: none; }
 .slice:hover > .slice-size { display: block; }
@@ -293,6 +301,10 @@ button.icon-btn { background: transparent; color: var(--soft); }
 /* ---------- status bar ---------- */
 .statusbar { grid-area: status; display: flex; align-items: center; gap: 20px; padding: 0 14px; font-size: 12px; color: var(--muted); background: var(--surface); border-top: 1px solid var(--line); cursor: pointer; white-space: nowrap; overflow: hidden; }
 .statusbar > .dot { margin-right: -13px; }
+/* On a narrow window the graphics card's name is cut short, never the version. */
+.statusbar > span { flex: none; }
+.statusbar > .grow { flex: 1; }
+.statusbar > .graphics { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .statusbar b { color: var(--text); font-weight: 400; }
 .statusbar b.warn { color: var(--warn); }
 .statusbar:hover { color: var(--text); }

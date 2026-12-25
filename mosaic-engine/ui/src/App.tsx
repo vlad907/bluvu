@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { DialogHost, dialog, toast } from "./Dialogs";
 import { api, LockedError, withCanvas, type EndpointsInfo, type Layout, type Metrics, type Output, type Rect, type Screen, type Source } from "./api";
 import { BezelPanel } from "./Bezel";
-import { CanvasEditor, type EditMode } from "./CanvasEditor";
+import { CanvasEditor, shownByPc, type EditMode } from "./CanvasEditor";
 import { EndpointList, EndpointPanel } from "./Endpoints";
 import { Inspector } from "./Inspector";
 import { Icon } from "./Icons";
@@ -360,6 +360,17 @@ export function App() {
       .then((e) => (setEndpointId(e.id), setWallEdit(null), reload(), loadEndpoints()))
       .catch(onError);
   };
+  // Under Endpoints the canvas shows which PC drives each display, and a click on one opens its PC.
+  const byPc = section === "endpoints" ? shownByPc(layout) : undefined;
+  const selectPcOf = (id: string | null) => {
+    const owners = (id && byPc?.get(id)) || [];
+    if (!owners.length) return id ? selectOutput(id) : (setSelectedId(null), setEndpointId(null));
+    setSelectedId(null);
+    setMulti([]);
+    setWallEdit(null);
+    // Shown by several PCs: each click goes to the next one.
+    setEndpointId(owners[(owners.findIndex((o) => o.pc === endpointId) + 1) % owners.length].pc);
+  };
   const selectedEndpoint = endpoints?.endpoints.find((e) => e.id === endpointId) ?? null;
   const shownOn = (outputId: string) =>
     (endpoints?.endpoints ?? []).flatMap((e) => e.displays.filter((d) => d.output === outputId).map((d) => `${e.name} · Display ${d.index}`));
@@ -455,7 +466,7 @@ export function App() {
       screens: ["Nothing selected", "Click a display on the canvas or in the list to edit it, or a group's name to set up its displays and content."],
       inputs: ["Nothing selected", "Click a layer on the canvas or in the list to place it, crop it or change its opacity."],
       presets: ["Presets", "Click the play button to show a preset on its group, or open a group to save new ones. The strip under the canvas does the same in one click."],
-      endpoints: ["Endpoints", "Click a receiving PC to choose which output goes on each of its screens."],
+      endpoints: ["Endpoints", "Each PC has its own colour on the canvas. Click one there or in the list to choose which output goes on each of its screens."],
       monitor: ["Monitor", "Live numbers from the engine. Amber means an output is falling behind or dropping frames."],
       settings: ["Settings", "Pick a page at the top of the left panel: canvas, layout files, media, audio, access or updates."],
     };
@@ -528,7 +539,7 @@ export function App() {
           </>
         );
       case "endpoints":
-        return <EndpointList info={endpoints} selectedId={endpointId} onSelect={(id) => (setEndpointId(id), setWallEdit(null))} onSetUp={setUpEndpoint} />;
+        return <EndpointList layout={layout} info={endpoints} selectedId={endpointId} onSelect={(id) => (setEndpointId(id), setSelectedId(null), setWallEdit(null))} onSetUp={setUpEndpoint} />;
       case "settings":
         return <SettingsPanel layout={layout} onChanged={reload} onError={onError} />;
       case "monitor":
@@ -572,7 +583,9 @@ export function App() {
     mode === "outputs"
       ? multi.length > 1
         ? `${multi.length} displays selected · drag one to move them all · Esc to deselect`
-        : "Drag a frame to choose what it shows · Shift-click selects several · [ ] tilts · arrows nudge"
+        : byPc
+          ? "Which PC shows each display, one colour per PC · click a frame to open its PC · move frames under Screens"
+          : "Drag a frame to choose what it shows · Shift-click selects several · [ ] tilts · arrows nudge"
       : "Drag a layer to place it · arrow keys nudge";
 
   const engineStatus = metrics && (
@@ -633,7 +646,9 @@ export function App() {
               selectedId={mode === "outputs" ? selectedId : sourceId}
               snap={snap}
               smart={smartSnap}
-              onSelect={mode === "outputs" ? selectOutput : selectSource}
+              onSelect={byPc ? selectPcOf : mode === "outputs" ? selectOutput : selectSource}
+              shownBy={byPc}
+              pc={endpointId}
               onRectChange={onCanvasRect}
               onAngleChange={onAngleChange}
               onGroupMove={onGroupMove}

@@ -4,9 +4,27 @@ import { FADES } from "./Panels";
 
 const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 
+/** The media server's version. Asked again whenever the engine comes back, because an update restarts it. */
+function useServerVersion(connected: boolean) {
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    if (connected) api.updates().then((u) => setVersion(u.server.version || "unknown"), () => {});
+  }, [connected]);
+  return version;
+}
+
 // One line at the bottom of the window: is the engine keeping up? Click for the full view.
 export function StatusBar({ metrics, onOpen }: { metrics: Metrics | null; onOpen: () => void }) {
-  if (!metrics) return <footer className="statusbar">Connecting to engine…</footer>;
+  const version = useServerVersion(!!metrics);
+  const versionText = version && <span className="version" title="The media server's software version">Version {version}</span>;
+  if (!metrics)
+    return (
+      <footer className="statusbar">
+        Connecting to engine…
+        <span className="grow" />
+        {versionText}
+      </footer>
+    );
   const e = metrics.engine;
   const dropped = metrics.outputs.reduce((n, o) => n + (o.droppedNoBuffer ?? 0) + (o.droppedQueue ?? 0), 0);  // display outputs have none
   const slow = e.renderFps < e.targetFps * 0.97;
@@ -35,9 +53,10 @@ export function StatusBar({ metrics, onOpen }: { metrics: Metrics | null; onOpen
         </span>
       )}
       <span className="grow" />
-      <span>
+      <span className="graphics">
         {e.backend} · {e.device} · NDI {e.ndi}
       </span>
+      {versionText}
     </footer>
   );
 }

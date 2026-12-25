@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { Layout, Rect } from "./api";
+import type { EndpointDisplay, Layout, Rect } from "./api";
 import { Icon } from "./Icons";
 import { LivePreview } from "./LivePreview";
 
@@ -119,6 +119,40 @@ function bounds(rects: Rect[]): Rect {
   return { x, y, w: x2 - x, h: y2 - y };
 }
 
+// Which PC shows each output, for the Endpoints section: one colour per PC, by output id.
+export interface ShownBy {
+  pc: string; // endpoint id
+  name: string;
+  color: string;
+  displays: (Pick<EndpointDisplay, "part"> & { index: number })[];
+}
+export const pcColor = (layout: Layout, id: string) => COLORS[Math.max(0, layout.endpoints.findIndex((e) => e.id === id)) % COLORS.length];
+export function shownByPc(layout: Layout): Map<string, ShownBy[]> {
+  const map = new Map<string, ShownBy[]>();
+  for (const e of layout.endpoints)
+    e.displays.forEach((d, i) => {
+      if (!d.output) return;
+      const list = map.get(d.output) ?? [];
+      if (!map.has(d.output)) map.set(d.output, list);
+      let mine = list.find((x) => x.pc === e.id);
+      if (!mine) list.push((mine = { pc: e.id, name: e.name, color: pcColor(layout, e.id), displays: [] }));
+      mine.displays.push({ index: i + 1, part: d.part });
+    });
+  return map;
+}
+
+// Where one cell of an output's picture lies in the output's frame on the canvas, in percent. The
+// picture is turned clockwise by the output's rotation, so the cell is turned back.
+function cellBox(part: EndpointDisplay["part"], rotation: number) {
+  if (!part) return { left: 0, top: 0, width: 100, height: 100 };
+  const w = 100 / part.cols, h = 100 / part.rows;
+  const u = ((part.index - 1) % part.cols) * w, v = Math.floor((part.index - 1) / part.cols) * h;
+  if (rotation === 90) return { left: v, top: 100 - u - w, width: h, height: w };
+  if (rotation === 180) return { left: 100 - u - w, top: 100 - v - h, width: w, height: h };
+  if (rotation === 270) return { left: 100 - v - h, top: u, width: h, height: w };
+  return { left: u, top: v, width: w, height: h };
+}
+
 interface Item {
   id: string;
   label: string;
@@ -145,6 +179,8 @@ export function CanvasEditor({
   multi = [],
   onMulti = () => {},
   onMultiMove = () => {},
+  shownBy,
+  pc = null,
 }: {
   layout: Layout;
   mode: EditMode;
@@ -159,6 +195,8 @@ export function CanvasEditor({
   multi?: string[]; // outputs selected together (Shift / Ctrl-click, Shift-drag a box)
   onMulti?: (ids: string[]) => void;
   onMultiMove?: (ids: string[], dx: number, dy: number) => void;
+  shownBy?: Map<string, ShownBy[]>; // colours the frames by the PC that shows them; a click then only selects
+  pc?: string | null; // the PC whose frames stand out
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 800, h: 450 });
@@ -333,6 +371,7 @@ export function CanvasEditor({
     }
     if (multi.length) onMulti([]);
     onSelect(it.id);
+    if (shownBy && handle === "move") return; // picking a PC must not nudge what it shows
     const box = (e.currentTarget.closest(".slice") ?? e.currentTarget).getBoundingClientRect();
     // A single-display group moves as a group, so the group remembers where it is.
     const solo = handle === "move" && it.group ? groups.find((g) => g.id === it.group && g.count === 1) : undefined;
@@ -488,23 +527,43 @@ export function CanvasEditor({
           const angle = liveAngle[it.id] ?? it.angle;
           const inMulti = multi.length > 1 && multi.includes(it.id);
           const selected = !inMulti && it.id === selectedId && multi.length < 2;
+          const pcs = shownBy?.get(it.id) ?? [];
+          const mine = pcs.find((p) => p.pc === pc);
+          const color = shownBy ? (mine ?? pcs[0])?.color ?? "#757982" : it.color;
+          const label = !shownBy ? it.label : `${pcs.map((p) => p.name).join(", ") || "No PC"} · ${it.label}`;
+          const rotation = layout.outputs.find((o) => o.id === it.id)?.rotation ?? 0;
           return (
             <div
               key={it.id}
-              className={`slice${selected ? " selected" : ""}${inMulti ? " multi" : ""}${it.enabled ? "" : " disabled"}${mode === "sources" ? " src" : ""}`}
+              className={`slice${selected ? " selected" : ""}${inMulti ? " multi" : ""}${it.enabled ? "" : " disabled"}${mode === "sources" ? " src" : ""}${shownBy ? " by-pc" : ""}${mine ? " mine" : ""}${shownBy && ((pc && !mine) || !pcs.length) ? " faded" : ""}`}
               style={{
                 left: r.x * scale,
                 top: r.y * scale,
                 width: r.w * scale,
                 height: r.h * scale,
-                borderColor: it.color,
+                borderColor: color,
                 transform: angle ? `rotate(${angle}deg)` : undefined,
               }}
               onPointerDown={(e) => begin(e, it, "move")}
             >
-              <span className="slice-label" title={it.label}>
-                <i style={{ background: it.color }} />
-                <span>{it.label}</span>
+              {(mine ? [mine] : pcs).flatMap((p) =>
+                p.displays.map((d) => {
+                  const c = cellBox(d.part, rotation);
+                  return (
+                    <span
+                      key={p.pc + d.index}
+                      className="pc-cell"
+                      title={`${p.name} · Display ${d.index}`}
+                      style={{ left: `${c.left}%`, top: `${c.top}%`, width: `${c.width}%`, height: `${c.height}%`, borderColor: p.color, background: `${p.color}${mine ? "4d" : "1f"}` }}
+                    >
+                      <b style={{ background: p.color, transform: angle ? `rotate(${-angle}deg)` : undefined }}>{d.index}</b>
+                    </span>
+                  );
+                }),
+              )}
+              <span className="slice-label" title={label}>
+                <i style={{ background: color }} />
+                <span>{label}</span>
               </span>
               <span className="slice-size">
                 {r.x}, {r.y} &nbsp;{r.w} × {r.h}

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { dialog } from "./Dialogs";
 import { api, type EndpointDisplay, type EndpointsInfo, type EndpointView, type Layout, type NdiReceiveMode, type Screen } from "./api";
+import { pcColor } from "./CanvasEditor";
 import { Icon } from "./Icons";
 import { NumberField, TextField } from "./Inspector";
 
@@ -29,11 +30,13 @@ const freezeCause: Record<string, string> = {
 };
 
 export function EndpointList({
+  layout,
   info,
   selectedId,
   onSelect,
   onSetUp,
 }: {
+  layout: Layout;
   info: EndpointsInfo | null;
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -60,13 +63,14 @@ export function EndpointList({
       )}
       {!info?.endpoints.length && !info?.unassigned.length && (
         <small className="muted">
-          A receiving PC appears here once its dashboard has this PC set as <i>Engine PC</i>.
+          A receiving PC appears here once its dashboard has this PC set as <i>Media server</i>.
         </small>
       )}
       {info?.endpoints.map((e) => {
         const ok = e.displays.filter((d) => d.ok).length;
         const paused = minutesLeft(e);
         const state = !e.online ? "off" : paused ? "warn" : ok === e.displays.length ? "on" : "warn";
+        const shows = [...new Set(e.displays.map((d) => layout.outputs.find((o) => o.id === d.output)?.name).filter(Boolean))].join(", ");
         return (
           <div key={e.id} className={`list-item${e.id === selectedId ? " selected" : ""}`} onClick={() => onSelect(e.id)}>
             <span className={`dot ${state}`} />
@@ -75,7 +79,9 @@ export function EndpointList({
               <small>
                 {paused ? `stopped for remote support · ${paused} min left` : e.online ? `${ok}/${e.displays.length} display(s) playing` : `offline · seen ${ago(e.lastSeenSecondsAgo)}`}
               </small>
+              <small title={shows}>{shows ? `Shows ${shows}` : "No outputs chosen yet"}</small>
             </div>
+            <span className="swatch pc" style={{ background: pcColor(layout, e.id) }} title="This PC's colour on the canvas" />
           </div>
         );
       })}
@@ -199,7 +205,7 @@ export function EndpointPanel({
       <small className="muted">
         {endpoint.online
           ? `Online · ${endpoint.address} · checked in ${ago(endpoint.lastSeenSecondsAgo)} · ${endpoint.screens.length} screen(s)`
-          : `Offline · last seen ${ago(endpoint.lastSeenSecondsAgo)}. Its dashboard needs this PC as Engine PC.`}
+          : `Offline · last seen ${ago(endpoint.lastSeenSecondsAgo)}. Its dashboard needs this PC as Media server.`}
       </small>
 
       <div className="group">
