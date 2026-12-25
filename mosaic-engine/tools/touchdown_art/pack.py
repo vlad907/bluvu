@@ -20,7 +20,7 @@ def light(rgb): # brightness becomes solidity, for what only adds light
 def box(paths):
     bs=[Image.open(p).getbbox() for p in paths];return min(b[0] for b in bs),min(b[1] for b in bs),max(b[2] for b in bs),max(b[3] for b in bs)
 def blurx(im,n):
-    a=np.asarray(im).astype('f4');a[...,:3]*=a[...,3:]/255;c=np.cumsum(np.pad(a,((0,0),(n,0),(0,0))),1);o=(c[:,n:]-c[:,:-n])/n;k=np.maximum(o[...,3:],1);o[...,:3]=o[...,:3]/k*255;return Image.fromarray(o.clip(0,255).astype('u1'),'RGBA')
+    a=np.asarray(im).astype('f4');a[...,:3]*=a[...,3:]/255;a=np.pad(a,((0,0),(2,n+2),(0,0)));c=np.cumsum(np.pad(a,((0,0),(n,0),(0,0))),1);o=(c[:,n:]-c[:,:-n])/n;k=np.maximum(o[...,3:],1);o[...,:3]=o[...,:3]/k*255;return Image.fromarray(o.clip(0,255).astype('u1'),'RGBA')
 for w in ('TOUCHDOWN','GOAL'):
     st=[D+(f'a/steel_{i:02d}.png' if w=='TOUCHDOWN' else f'g/steel_GOAL_{i:02d}.png') for i in range(1,8)]
     if not all(map(os.path.exists,st)): print('no',w);continue

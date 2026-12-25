@@ -627,7 +627,10 @@ void CelebrationPainter::draw(double seconds, int canvasW, int canvasH, const Re
         for (size_t k = first; k < std::min(first + 2, word_.size()); ++k) {
             size_t level = 0;
             while (level + 1 < word_[k].size() && c_->art->word[k][level + 1].w >= w * sx_) ++level;
-            sprite(word_[k][level], n.cx, n.cy + down, w, w / shape, 0, kWhite, seen * (k == first ? 1.f : at - first));
+            const float much = seen * (k == first ? 1.f : at - first);
+            // It lands from closer up: cut off at the screen's edge, not to run into its neighbour.
+            if (s.angle == 0.f) on(s, word_[k][level], n.cx - s.x - s.w / 2, n.cy + down - s.y - s.h / 2, w, w / shape, kWhite, much);
+            else sprite(word_[k][level], n.cx, n.cy + down, w, w / shape, 0, kWhite, much);
         }
         sprite(name_, n.cx, n.cy + down + fit * (0.5f / shape + 0.085f), std::min(fit, s.w * 0.92f), std::min(fit, s.w * 0.92f) * 170 / 1400, 0, kWhite, ramp(age, 0.35f, 0.3f) * here);
         if (emblem) {
