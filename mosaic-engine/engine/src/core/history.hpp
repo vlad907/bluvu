@@ -66,7 +66,8 @@ private:
 // The events between two snapshots (`prev` null: the first one). A snapshot is
 //   {t, cpu: {machine, engine},
 //    gpus:      [{index, name, tempC, tempMaxC, tempLimitC, tempTargetC, util, clockMHz, throttledPct, throttle: [why]}],
-//    inputs:    [{name, signal, w, h, fps, dropped, got, sent}],   (got: frames a second really delivered over
+//    inputs:    [{name, signal, w, h, fps, dropped, moved, got, sent}],   (moved: times connected again
+//                 because the source came back at another address; got: frames a second really delivered over
 //                 the last minute; sent: what the source says it sends. Either may be missing.)
 //    canvases:  [{id, name, up, fps, target, gpuMs, restarts, error, syncMs,
 //                 outputs: [{id, name, kind: ndi|display, fps, conn, dropped, open, error}]}],

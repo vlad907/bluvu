@@ -14,19 +14,23 @@
 // BGRX/BGRA and keeps only the newest one; each canvas uploads it once, the last one frees it.
 #include <Processing.NDI.Lib.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "audio/audio_ring.hpp"
 #include "core/metrics.hpp"
 #include "io/frame_pacer.hpp"
+#include "io/source_watch.hpp"
 #include "io/video_io.hpp"
 #include "util/cpu_usage.hpp"
 
@@ -95,6 +99,83 @@ private:
     int next_ = 0;
 };
 
+// NDI discovery: which streams there are, and at which addresses. Shared by everything that receives.
+class Directory {
+public:
+    Directory() {
+        NDIlib_find_create_t desc;
+        desc.show_local_sources = true;
+        find_ = NDIlib_find_create_v2(&desc);
+    }
+    ~Directory() {
+        if (find_) NDIlib_find_destroy(find_);
+    }
+    Directory(const Directory&) = delete;
+    Directory& operator=(const Directory&) = delete;
+
+    std::vector<std::string> names() {
+        std::vector<std::string> out;
+        each([&](const NDIlib_source_t& s) { out.emplace_back(s.p_ndi_name); });
+        return out;
+    }
+    SourceWatch::Addresses addresses(const std::string& name) {
+        SourceWatch::Addresses out;
+        each([&](const NDIlib_source_t& s) {
+            if (name == s.p_ndi_name && s.p_url_address) out.emplace_back(s.p_url_address);
+        });
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }
+
+private:
+    template <class F>
+    void each(F f) {
+        if (!find_) return;
+        std::lock_guard l(m_);  // the list is only good until the next call
+        uint32_t n = 0;
+        const NDIlib_source_t* list = NDIlib_find_get_current_sources(find_, &n);
+        for (uint32_t i = 0; i < n; ++i)
+            if (list[i].p_ndi_name) f(list[i]);
+    }
+    NDIlib_find_instance_t find_ = nullptr;
+    std::mutex m_;
+};
+
+// Looks after one connection for the thread that receives on it: when to make it again
+// (io/source_watch.hpp), looked at ten times a second.
+class Keeper {
+public:
+    Keeper(std::string name, const char* what, std::shared_ptr<Directory> dir) : name_(std::move(name)), what_(what), dir_(std::move(dir)) {}
+    // Before a connection is made, so that an address that changes meanwhile is noticed.
+    void making() { watch_.made(dir_->addresses(name_), Clock::now()); }
+    void arrived() { arrived_ = true; }
+    // True: make the connection again now.
+    bool again(NDIlib_recv_instance_t recv) {
+        const auto now = Clock::now();
+        if (now - looked_ < std::chrono::milliseconds(100)) return false;
+        looked_ = now;
+        const auto act = watch_.step(NDIlib_recv_get_no_connections(recv), arrived_, dir_->addresses(name_), now);
+        arrived_ = false;
+        if (act == SourceWatch::Act::None) return false;
+        if (act == SourceWatch::Act::Moved) ++moved_;
+        std::cerr << "[ndi] " << name_ << what_
+                  << (act == SourceWatch::Act::Dropped ? ": the signal dropped" : act == SourceWatch::Act::Moved ? ": it is at another address now" : ": connected, but nothing arrives")
+                  << "; connecting again by name\n";
+        return true;
+    }
+    uint64_t moved() const { return moved_; }
+
+private:
+    std::string name_;
+    const char* what_;
+    std::shared_ptr<Directory> dir_;
+    SourceWatch watch_;
+    bool arrived_ = false;
+    Clock::time_point looked_{};
+    std::atomic<uint64_t> moved_{0};
+};
+
 // One NDI connection per source, shared by every canvas showing it: the source is received
 // (and, for NDI|HX, decoded) once, however many canvases use it.
 class NdiShared {
@@ -112,7 +193,13 @@ public:
         ~Frame() { NDIlib_recv_free_video_v2(h->recv, &v); }
     };
 
-    NdiShared(const std::string& sourceName, bool gpuDecode) : name_(sourceName), h_(std::make_shared<Handle>()) {
+    NdiShared(const std::string& sourceName, bool gpuDecode, std::shared_ptr<Directory> dir)
+        : name_(sourceName), gpuDecode_(gpuDecode), keeper_(sourceName, "", std::move(dir)), h_(connect()) {
+        if (h_->recv) thread_ = std::thread([this] { run(); });
+    }
+    std::shared_ptr<Handle> connect() {
+        keeper_.making();
+        auto h = std::make_shared<Handle>();
         NDIlib_source_t src;
         src.p_ndi_name = name_.c_str();
         NDIlib_recv_create_v3_t desc;
@@ -124,9 +211,9 @@ public:
         desc.bandwidth = NDIlib_recv_bandwidth_highest;
         desc.allow_video_fields = false;
         desc.p_ndi_recv_name = "Mosaic Engine";
-        h_->recv = NDIlib_recv_create_v3(&desc);
-        if (h_->recv && gpuDecode) askGpuDecode(true);
-        if (h_->recv) thread_ = std::thread([this] { run(); });
+        h->recv = NDIlib_recv_create_v3(&desc);
+        if (gpuDecode_) sendGpuDecode(h->recv, true);
+        return h;
     }
     ~NdiShared() {
         stop_ = true;
@@ -135,17 +222,26 @@ public:
         held_.clear();
     }
 
-    bool ok() const { return h_->recv != nullptr; }
+    bool ok() const { return ok_; }
     // Asks the NDI library to decode this source's compressed video (NDI|HX) on the GPU's video
     // decoder, or back on the CPU. Both spellings are in use (the SDK manual's and the one in its
     // examples); the library ignores what it doesn't know, and full NDI isn't affected.
     void askGpuDecode(bool on) {
-        if (!h_->recv) return;
+        gpuDecode_ = on;  // for the connections made after this
+        std::shared_ptr<Handle> h;
+        {
+            std::lock_guard l(m_);
+            h = h_;
+        }
+        sendGpuDecode(h->recv, on);
+    }
+    static void sendGpuDecode(NDIlib_recv_instance_t recv, bool on) {
+        if (!recv) return;
         for (const char* ask : {on ? "<ndi_video_codec type=\"hardware\"/>" : "<ndi_video_codec type=\"software\"/>",
                                 on ? "<ndi_hwaccel enabled=\"true\"/>" : "<ndi_hwaccel enabled=\"false\"/>"}) {
             NDIlib_metadata_frame_t m;
             m.p_data = const_cast<char*>(ask);
-            NDIlib_recv_send_metadata(h_->recv, &m);
+            NDIlib_recv_send_metadata(recv, &m);
         }
     }
     // The frame a canvas shows on this frame of its own, and its number (nullptr = none yet): the
@@ -168,8 +264,33 @@ public:
     double sentFps() const { return sentFps_; }
     // Frames the NDI library dropped because they weren't taken in time (we're too slow), and all frames.
     uint64_t dropped() const { return dropped_; }
+    uint64_t moved() const { return keeper_.moved(); }
 
 private:
+    // Drops the connection and makes a new one by name. The last frame stays on show meanwhile, and
+    // the old connection is closed here once no canvas uses a frame of it: closing one takes a
+    // while, which would hold up a canvas if the last of its frames were let go there.
+    void again() {
+        auto next = connect();
+        if (!next->recv) return;  // keep the one there is; asked again if it doesn't come back
+        std::lock_guard l(m_);
+        old_.push_back(std::move(h_));
+        h_ = std::move(next);
+        droppedBefore_ = dropped_;
+    }
+    void closeOld() {
+        std::vector<std::shared_ptr<Handle>> done;  // closed after the lock is let go
+        std::lock_guard l(m_);
+        for (auto it = old_.begin(); it != old_.end();) {
+            if (it->use_count() > 1) {
+                ++it;
+                continue;
+            }
+            done.push_back(std::move(*it));
+            it = old_.erase(it);
+        }
+    }
+
     void run() {
         nameThread("ndi in " + name_);
         auto lastPerf = Clock::now();
@@ -182,6 +303,7 @@ private:
                     continue;
                 }
                 received_++;
+                keeper_.arrived();
                 rate_.tick();
                 lastFrame_ = Clock::now();
                 if (v.frame_rate_D > 0) sentFps_ = double(v.frame_rate_N) / v.frame_rate_D;
@@ -201,13 +323,19 @@ private:
                 lastPerf = Clock::now();
                 NDIlib_recv_performance_t total{}, dropped{};
                 NDIlib_recv_get_performance(h_->recv, &total, &dropped);
-                dropped_ = static_cast<uint64_t>(dropped.video_frames);
+                dropped_ = droppedBefore_ + static_cast<uint64_t>(dropped.video_frames);
             }
+            if (keeper_.again(h_->recv)) again();
+            closeOld();
         }
     }
 
     std::string name_;
-    std::shared_ptr<Handle> h_;
+    std::atomic<bool> gpuDecode_;
+    Keeper keeper_;
+    std::shared_ptr<Handle> h_;  // replaced by the thread only, under m_
+    const bool ok_ = h_->recv != nullptr;
+    std::vector<std::shared_ptr<Handle>> old_;  // replaced, with frames a canvas may still be using
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::mutex m_;
@@ -216,6 +344,7 @@ private:
     size_t keep_ = FramePacer::kHeld;          // how many are held while a canvas is paced
     std::atomic<Clock::time_point> pacedAt_{Clock::time_point{}};  // when a canvas last asked for frames in order
     std::atomic<uint64_t> received_{0}, dropped_{0};
+    uint64_t droppedBefore_ = 0;  // by the connections before this one
     std::atomic<double> sentFps_{0};
     std::atomic<Clock::time_point> lastFrame_{Clock::time_point{}};
     RateMeter rate_;
@@ -258,6 +387,7 @@ public:
     uint64_t framesReceived() const override { return s_->framesReceived(); }
     double sentFps() const override { return s_->sentFps(); }
     uint64_t framesDropped() const override { return s_->dropped(); }
+    uint64_t moved() const override { return s_->moved(); }
 
 private:
     std::shared_ptr<NdiShared> s_;
@@ -270,15 +400,19 @@ private:
 // Audio only: the source's audio, as float, into the ring with its arrival time.
 class NdiAudio final : public NdiAudioInput {
 public:
-    NdiAudio(const std::string& sourceName, std::shared_ptr<AudioRing> ring) : name_(sourceName), ring_(std::move(ring)) {
+    NdiAudio(const std::string& sourceName, std::shared_ptr<AudioRing> ring, std::shared_ptr<Directory> dir)
+        : name_(sourceName), ring_(std::move(ring)), keeper_(sourceName, " (sound)", std::move(dir)), recv_(connect()) {
+        if (recv_) thread_ = std::thread([this] { run(); });
+    }
+    NDIlib_recv_instance_t connect() {
+        keeper_.making();
         NDIlib_source_t src;
         src.p_ndi_name = name_.c_str();
         NDIlib_recv_create_v3_t desc;
         desc.source_to_connect_to = src;
         desc.bandwidth = NDIlib_recv_bandwidth_audio_only;
         desc.p_ndi_recv_name = "Mosaic Engine audio";
-        recv_ = NDIlib_recv_create_v3(&desc);
-        if (recv_) thread_ = std::thread([this] { run(); });
+        return NDIlib_recv_create_v3(&desc);
     }
     ~NdiAudio() override {
         stop_ = true;
@@ -292,10 +426,17 @@ public:
 private:
     void run() {
         while (!stop_) {
+            if (keeper_.again(recv_)) {
+                if (NDIlib_recv_instance_t next = connect()) {
+                    NDIlib_recv_destroy(recv_);
+                    recv_ = next;
+                }
+            }
             NDIlib_audio_frame_v3_t a;
             if (NDIlib_recv_capture_v3(recv_, nullptr, &a, nullptr, 100) != NDIlib_frame_type_audio) continue;
             double arrived = steadySeconds();
             last_ = Clock::now();
+            keeper_.arrived();
             channels_ = a.no_channels;
             if (a.FourCC == NDIlib_FourCC_audio_type_FLTP && a.no_channels > 0 && a.no_samples > 0) {
                 const auto* left = reinterpret_cast<const float*>(a.p_data);
@@ -308,7 +449,8 @@ private:
 
     std::string name_;
     std::shared_ptr<AudioRing> ring_;
-    NDIlib_recv_instance_t recv_ = nullptr;
+    Keeper keeper_;
+    NDIlib_recv_instance_t recv_ = nullptr;  // replaced by the thread only
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<Clock::time_point> last_{Clock::time_point{}};
@@ -317,27 +459,15 @@ private:
 
 class NdiSystemImpl final : public NdiSystem {
 public:
-    NdiSystemImpl() {
-        NDIlib_find_create_t desc;
-        desc.show_local_sources = true;
-        find_ = NDIlib_find_create_v2(&desc);
-    }
     ~NdiSystemImpl() override {
-        if (find_) NDIlib_find_destroy(find_);
+        dir_.reset();
         NDIlib_destroy();
     }
 
     std::string version() const override { return NDIlib_version(); }
 
     std::vector<std::string> discoveredSources() override {
-        std::vector<std::string> names;
-        if (!find_) return names;
-        std::lock_guard l(m_);
-        uint32_t n = 0;
-        const NDIlib_source_t* list = NDIlib_find_get_current_sources(find_, &n);
-        for (uint32_t i = 0; i < n; ++i)
-            if (list[i].p_ndi_name) names.emplace_back(list[i].p_ndi_name);
-        return names;
+        return dir_->names();
     }
 
     std::unique_ptr<VideoSink> createSender(const std::string& streamName) override {
@@ -354,7 +484,7 @@ public:
         std::lock_guard l(sharedMutex_);
         auto shared = shared_[sourceName].lock();
         if (!shared) {
-            shared = std::make_shared<NdiShared>(sourceName, gpuDecode_);
+            shared = std::make_shared<NdiShared>(sourceName, gpuDecode_, dir_);
             if (!shared->ok()) return nullptr;
             shared_[sourceName] = shared;
         }
@@ -371,17 +501,16 @@ public:
     bool gpuDecode() const override { return gpuDecode_; }
 
     std::unique_ptr<NdiAudioInput> createAudioReceiver(const std::string& sourceName, std::shared_ptr<AudioRing> ring) override {
-        auto rx = std::make_unique<NdiAudio>(sourceName, std::move(ring));
+        auto rx = std::make_unique<NdiAudio>(sourceName, std::move(ring), dir_);
         if (!rx->ok()) return nullptr;
         return rx;
     }
 
 private:
-    NDIlib_find_instance_t find_ = nullptr;
+    std::shared_ptr<Directory> dir_ = std::make_shared<Directory>();
     std::atomic<bool> gpuDecode_{false};
     std::mutex sharedMutex_;
     std::map<std::string, std::weak_ptr<NdiShared>> shared_;  // by source name
-    std::mutex m_;
 };
 
 }  // namespace

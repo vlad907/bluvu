@@ -1010,6 +1010,7 @@ void Engine::updateSources(const Layout& layout, const std::set<std::string>& ne
                 st["framesReceived"] = s.rx->framesReceived();
                 if (double sent = s.rx->sentFps(); sent > 0) st["sentFps"] = sent;
                 st["framesDropped"] = s.rx->framesDropped();
+                if (uint64_t moved = s.rx->moved()) st["moved"] = moved;
                 st["framesDrawn"] = s.drawn;
                 st["framesRepeated"] = s.repeated;
                 st["framesSkipped"] = s.skipped;
