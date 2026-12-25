@@ -1,30 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type HistoryPage, type Layout, type Metrics } from "./api";
 import { FADES } from "./Panels";
 
 const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 
-/** The media server's version. Asked again whenever the engine comes back, because an update restarts it. */
-function useServerVersion(connected: boolean) {
-  const [version, setVersion] = useState("");
-  useEffect(() => {
-    if (connected) api.updates().then((u) => setVersion(u.server.version || "unknown"), () => {});
-  }, [connected]);
-  return version;
-}
-
 // One line at the bottom of the window: is the engine keeping up? Click for the full view.
 export function StatusBar({ metrics, onOpen }: { metrics: Metrics | null; onOpen: () => void }) {
-  const version = useServerVersion(!!metrics);
-  const versionText = version && <span className="version" title="The media server's software version">Version {version}</span>;
-  if (!metrics)
-    return (
-      <footer className="statusbar">
-        Connecting to engine…
-        <span className="grow" />
-        {versionText}
-      </footer>
-    );
+  if (!metrics) return <footer className="statusbar">Connecting to engine…</footer>;
   const e = metrics.engine;
   const dropped = metrics.outputs.reduce((n, o) => n + (o.droppedNoBuffer ?? 0) + (o.droppedQueue ?? 0), 0);  // display outputs have none
   const slow = e.renderFps < e.targetFps * 0.97;
@@ -39,24 +21,21 @@ export function StatusBar({ metrics, onOpen }: { metrics: Metrics | null; onOpen
         GPU <b>{fmt(e.gpuMs, 1)}</b> ms
       </span>
       <span>
-        Readback <b>{fmt(e.readbackMBps, 0)}</b> MB/s
+        readback <b>{fmt(e.readbackMBps, 0)}</b> MB/s
       </span>
       <span className={dropped ? "warn" : ""}>
-        Dropped <b>{dropped}</b>
+        dropped <b>{dropped}</b>
       </span>
-      <span>
-        Outputs <b>{metrics.outputs.length}</b>
-      </span>
+      <span>{metrics.outputs.length} outputs</span>
       {lost > 0 && (
         <span className="warn">
           <b className="warn">{lost}</b> input{lost === 1 ? "" : "s"} without signal
         </span>
       )}
       <span className="grow" />
-      <span className="graphics">
+      <span>
         {e.backend} · {e.device} · NDI {e.ndi}
       </span>
-      {versionText}
     </footer>
   );
 }
@@ -218,42 +197,25 @@ export function MonitorView({ metrics }: { metrics: Metrics | null }) {
   );
 }
 
-// A row that only scrolls sideways: an ordinary mouse wheel moves it too.
-function Strip({ children }: { children: React.ReactNode }) {
-  const strip = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY) || el.scrollWidth <= el.clientWidth) return;
-      e.preventDefault();
-      el.scrollLeft += e.deltaMode === WheelEvent.DOM_DELTA_LINE ? e.deltaY * 32 : e.deltaY;
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, []);
-  return (
-    <div className="preset-strip" ref={strip}>
-      {children}
-    </div>
-  );
-}
-
 // Preset strip under the canvas (like a switcher's preset row): one click shows a preset on its group.
 export function PresetBar({ layout, onChanged, onError }: { layout: Layout; onChanged: () => void; onError: (e: unknown) => void }) {
   const [fade, setFade] = useState(500);
   const run = (p: Promise<unknown>) => p.then(onChanged).catch(onError);
   const groups = layout.walls.filter((w) => w.presets.length);
-  const empty = !groups.length && !layout.scenes.length;
-  if (empty)
+  if (!groups.length && !layout.scenes.length)
     return <div className="presetbar empty">Presets appear here once a group has some (group → Content → Save current as preset).</div>;
-  const presets = groups.length > 0 && (
-    <Strip>
+  return (
+    <div className="presetbar">
+      <select className="fade" value={fade} onChange={(e) => setFade(+e.target.value)} title="Transition">
+        {FADES.map(([label, ms]) => (
+          <option key={ms} value={ms}>
+            {label}
+          </option>
+        ))}
+      </select>
       {groups.map((w) => (
         <div key={w.id} className="preset-group">
-          <span className="preset-group-name" title={w.name}>
-            {w.name}
-          </span>
+          <span className="preset-group-name">{w.name}</span>
           {w.presets.map((p) => (
             <button key={p.id} className={`preset-tile${p.id === w.activePreset ? " on" : ""}`} onClick={() => run(api.recallGroupPreset(w.id, p.id, fade))} title={`Show "${p.name}" on ${w.name}`}>
               {p.name}
@@ -261,36 +223,16 @@ export function PresetBar({ layout, onChanged, onError }: { layout: Layout; onCh
           ))}
         </div>
       ))}
-    </Strip>
-  );
-  const scenes = layout.scenes.length > 0 && (
-    <Strip>
-      <div className="preset-group">
-        <span className="preset-group-name">Scenes</span>
-        {layout.scenes.map((sc) => (
-          <button key={sc.id} className="preset-tile scene" onClick={() => run(api.recallScene(sc.id, fade))} title={`Recall scene "${sc.name}" (whole canvas)`}>
-            {sc.name}
-          </button>
-        ))}
-      </div>
-    </Strip>
-  );
-  return (
-    <div className="presetbar">
-      <div className="preset-line">
-        {presets || scenes}
-        <label className="pick" title="How long a change takes">
-          <span>Fade</span>
-          <select value={fade} onChange={(e) => setFade(+e.target.value)}>
-            {FADES.map(([label, ms]) => (
-              <option key={ms} value={ms}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      {presets && scenes && <div className="preset-line">{scenes}</div>}
+      {layout.scenes.length > 0 && (
+        <div className="preset-group">
+          <span className="preset-group-name">Scenes</span>
+          {layout.scenes.map((sc) => (
+            <button key={sc.id} className="preset-tile scene" onClick={() => run(api.recallScene(sc.id, fade))} title={`Recall scene "${sc.name}" (whole canvas)`}>
+              {sc.name}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

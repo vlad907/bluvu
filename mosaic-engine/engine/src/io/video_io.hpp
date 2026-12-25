@@ -76,7 +76,6 @@ public:
     virtual uint64_t framesReceived() const = 0;
     virtual double sentFps() const { return 0; }          // the frame rate the source says it sends (0 = unknown)
     virtual uint64_t framesDropped() const { return 0; }  // frames dropped here because they weren't taken in time
-    virtual uint64_t moved() const { return 0; }  // times it was found at another address and connected again (io/source_watch.hpp)
 };
 
 class AudioRing;

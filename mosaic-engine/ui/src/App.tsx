@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DialogHost, dialog, toast } from "./Dialogs";
 import { api, LockedError, withCanvas, type EndpointsInfo, type Layout, type Metrics, type Output, type Rect, type Screen, type Source } from "./api";
 import { BezelPanel } from "./Bezel";
-import { CanvasEditor, shownByPc, type EditMode } from "./CanvasEditor";
+import { CanvasEditor, type EditMode } from "./CanvasEditor";
 import { EndpointList, EndpointPanel } from "./Endpoints";
 import { Inspector } from "./Inspector";
 import { Icon } from "./Icons";
@@ -85,25 +85,6 @@ export function App() {
   );
   // A refused change opens the PIN prompt instead of an error banner.
   const onError = useCallback((e: unknown) => (e instanceof LockedError ? undefined : toast(e instanceof Error ? e.message : String(e), "error")), []);
-  // Another section, or another thing selected, starts at the top of its panel.
-  const sideRef = useRef<HTMLElement>(null);
-  const rightRef = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    if (sideRef.current) sideRef.current.scrollTop = 0;
-  }, [section]);
-  useLayoutEffect(() => {
-    if (rightRef.current) rightRef.current.scrollTop = 0;
-  }, [section, selectedId, sourceId, endpointId, wallEdit?.id]);
-  // Scrolling a panel with the pointer over the number being edited would change the number: let go of it instead.
-  useEffect(() => {
-    const wheel = () => {
-      const el = document.activeElement;
-      if (el instanceof HTMLInputElement && el.type === "number") el.blur();
-    };
-    window.addEventListener("wheel", wheel, { passive: true, capture: true });
-    return () => window.removeEventListener("wheel", wheel, { capture: true });
-  }, []);
-  const [zoomBar, setZoomBar] = useState<HTMLElement | null>(null); // the toolbar slot for the zoom buttons
   const [unlock, setUnlock] = useState(false);
   useEffect(() => {
     const open = () => setUnlock(true);
@@ -360,17 +341,6 @@ export function App() {
       .then((e) => (setEndpointId(e.id), setWallEdit(null), reload(), loadEndpoints()))
       .catch(onError);
   };
-  // Under Endpoints the canvas shows which PC drives each display, and a click on one opens its PC.
-  const byPc = section === "endpoints" ? shownByPc(layout) : undefined;
-  const selectPcOf = (id: string | null) => {
-    const owners = (id && byPc?.get(id)) || [];
-    if (!owners.length) return id ? selectOutput(id) : (setSelectedId(null), setEndpointId(null));
-    setSelectedId(null);
-    setMulti([]);
-    setWallEdit(null);
-    // Shown by several PCs: each click goes to the next one.
-    setEndpointId(owners[(owners.findIndex((o) => o.pc === endpointId) + 1) % owners.length].pc);
-  };
   const selectedEndpoint = endpoints?.endpoints.find((e) => e.id === endpointId) ?? null;
   const shownOn = (outputId: string) =>
     (endpoints?.endpoints ?? []).flatMap((e) => e.displays.filter((d) => d.output === outputId).map((d) => `${e.name} · Display ${d.index}`));
@@ -465,8 +435,8 @@ export function App() {
     const hints: Record<Section, [string, string]> = {
       screens: ["Nothing selected", "Click a display on the canvas or in the list to edit it, or a group's name to set up its displays and content."],
       inputs: ["Nothing selected", "Click a layer on the canvas or in the list to place it, crop it or change its opacity."],
-      presets: ["Presets", "Click the play button to show a preset on its group, or open a group to save new ones. The strip under the canvas does the same in one click."],
-      endpoints: ["Endpoints", "Each PC has its own colour on the canvas. Click one there or in the list to choose which output goes on each of its screens."],
+      presets: ["Presets", "Click ▶ to show a preset on its group, or open a group to save new ones. The strip under the canvas does the same in one click."],
+      endpoints: ["Endpoints", "Click a receiving PC to choose which output goes on each of its screens."],
       monitor: ["Monitor", "Live numbers from the engine. Amber means an output is falling behind or dropping frames."],
       settings: ["Settings", "Pick a page at the top of the left panel: canvas, layout files, media, audio, access or updates."],
     };
@@ -495,8 +465,7 @@ export function App() {
         return (
           <OutputList
             layout={layout}
-            selectedId={wallEdit ? null : selectedId}
-            selectedWall={wallEdit?.id}
+            selectedId={selectedId}
             onSelect={selectOutput}
             onAdd={addOutput}
             onWall={(id) => (setEndpointId(null), setWallEdit({ id }))}
@@ -515,20 +484,20 @@ export function App() {
               {layout.walls.length === 0 && <small className="muted">Make a wall group first (Screens → + Group).</small>}
               {layout.walls.map((w) => (
                 <div key={w.id}>
-                  <div className={`group-head${wallEdit?.id === w.id ? " selected" : ""}`} onClick={() => (setEndpointId(null), setWallEdit({ id: w.id }))} title="Open this group's content">
+                  <div className="group-head" onClick={() => (setEndpointId(null), setWallEdit({ id: w.id }))} title="Open this group's content">
                     <span className="grow">
-                      <b>{w.name}</b> {w.presets.length} preset{w.presets.length === 1 ? "" : "s"}
+                      <b>{w.name}</b> · {w.presets.length} preset(s)
                     </span>
-                    <Icon name="edit" size={14} />
+                    <span>✎</span>
                   </div>
                   {w.presets.map((p) => (
-                    <div key={p.id} className={`list-item${p.id === w.activePreset ? " selected" : ""}`}>
+                    <div key={p.id} className={`list-item grouped${p.id === w.activePreset ? " selected" : ""}`}>
                       <div className="list-text">
                         <div>{p.name}</div>
                         <small>{p.sources.map((x) => x.name).join(", ") || "empty"}</small>
                       </div>
-                      <button className="icon-btn" title="Show" onClick={() => api.recallGroupPreset(w.id, p.id, 500).then(reload).catch(onError)}>
-                        <Icon name="play" size={14} />
+                      <button title="Show" onClick={() => api.recallGroupPreset(w.id, p.id, 500).then(reload).catch(onError)}>
+                        ▶
                       </button>
                     </div>
                   ))}
@@ -539,7 +508,7 @@ export function App() {
           </>
         );
       case "endpoints":
-        return <EndpointList layout={layout} info={endpoints} selectedId={endpointId} onSelect={(id) => (setEndpointId(id), setSelectedId(null), setWallEdit(null))} onSetUp={setUpEndpoint} />;
+        return <EndpointList info={endpoints} selectedId={endpointId} onSelect={(id) => (setEndpointId(id), setWallEdit(null))} onSetUp={setUpEndpoint} />;
       case "settings":
         return <SettingsPanel layout={layout} onChanged={reload} onError={onError} />;
       case "monitor":
@@ -579,17 +548,8 @@ export function App() {
     if (id !== "screens" && id !== "presets") setWallEdit(null);
   };
 
-  const canvasHint =
-    mode === "outputs"
-      ? multi.length > 1
-        ? `${multi.length} displays selected · drag one to move them all · Esc to deselect`
-        : byPc
-          ? "Which PC shows each display, one colour per PC · click a frame to open its PC · move frames under Screens"
-          : "Drag a frame to choose what it shows · Shift-click selects several · [ ] tilts · arrows nudge"
-      : "Drag a layer to place it · arrow keys nudge";
-
   const engineStatus = metrics && (
-    <button className={`engine-pill ${metrics.engine.renderFps < metrics.engine.targetFps * 0.97 ? "warn" : "good"}`} onClick={() => openSection("monitor")} title="Engine status">
+    <button className={`engine-pill${metrics.engine.renderFps < metrics.engine.targetFps * 0.97 ? " warn" : ""}`} onClick={() => openSection("monitor")} title="Engine status">
       <span className="dot on" />
       {metrics.engine.renderFps.toFixed(0)} fps
     </button>
@@ -601,54 +561,56 @@ export function App() {
       <nav className="rail">
         {SECTIONS.map(([id, label, title]) => (
           <button key={id} className={section === id ? "on" : ""} onClick={() => openSection(id)} title={title}>
-            <Icon name={id} size={18} />
+            <Icon name={id} size={20} />
             <span>{label}</span>
           </button>
         ))}
       </nav>
-      <aside className="sidebar" ref={sideRef}>{panel}</aside>
+      <aside className="sidebar">{panel}</aside>
       <main className="main">
         {section === "monitor" ? (
           <MonitorView metrics={metrics} />
         ) : (
           <>
             <div className="canvas-bar">
+              <span className="canvas-title">
+                {mode === "outputs" ? "Screens" : "Inputs"} <small>{layout.canvas.width} × {layout.canvas.height}</small>
+              </span>
+              <span className="muted canvas-hint">
+                {mode === "outputs"
+                  ? multi.length > 1
+                    ? `${multi.length} displays selected · drag one to move them all · Esc to deselect`
+                    : "Drag a frame to choose what a display shows · Shift-click or Shift-drag selects several · [ ] tilts"
+                  : "Drag a layer to place it · arrow keys nudge"}
+              </span>
+              <span className="spacer" />
               <button className="icon-toggle" disabled={!undoStack.current.length} onClick={undo} title="Undo (Ctrl+Z)">
-                <Icon name="undo" size={15} /> <span>Undo</span>
+                ↶ Undo
               </button>
               <button className="icon-toggle" disabled={!redoStack.current.length} onClick={redo} title="Redo (Ctrl+Shift+Z)">
-                <Icon name="redo" size={15} /> <span>Redo</span>
+                ↷ Redo
               </button>
-              <span className="divider" />
-              <button className={`icon-toggle${smartSnap ? " on" : ""}`} aria-pressed={smartSnap} onClick={() => toggleSmartSnap(!smartSnap)} title="Snap to other frames' edges and centres (hold Alt to drag freely)">
-                <Icon name="magnet" size={15} /> <span>Snap</span>
+              <button className={`icon-toggle${smartSnap ? " on" : ""}`} onClick={() => toggleSmartSnap(!smartSnap)} title="Snap to other frames' edges and centres (hold Alt to drag freely)">
+                <Icon name="magnet" size={16} /> Snap
               </button>
-              <label className="pick" title="Grid step">
-                <span>Grid</span>
+              <label className="tb-field compact" title="Grid step">
+                <Icon name="grid" size={16} />
                 <select value={snap} onChange={(e) => setSnap(+e.target.value)}>
                   {[1, 10, 60, 120, 240].map((g) => (
                     <option key={g} value={g}>
-                      {g === 1 ? "Off" : `${g} px`}
+                      {g === 1 ? "No grid" : `${g} px`}
                     </option>
                   ))}
                 </select>
               </label>
-              <span className="muted canvas-hint" title={canvasHint}>
-                {canvasHint}
-              </span>
-              {/* The canvas puts its zoom buttons here. */}
-              <div className="zoom-bar" ref={setZoomBar} />
             </div>
             <CanvasEditor
               layout={layout}
               mode={mode}
-              zoomBar={zoomBar}
               selectedId={mode === "outputs" ? selectedId : sourceId}
               snap={snap}
               smart={smartSnap}
-              onSelect={byPc ? selectPcOf : mode === "outputs" ? selectOutput : selectSource}
-              shownBy={byPc}
-              pc={endpointId}
+              onSelect={mode === "outputs" ? selectOutput : selectSource}
               onRectChange={onCanvasRect}
               onAngleChange={onAngleChange}
               onGroupMove={onGroupMove}
@@ -660,7 +622,7 @@ export function App() {
           </>
         )}
       </main>
-      <aside className="right" ref={rightRef}>{right}</aside>
+      <aside className="right">{right}</aside>
       <StatusBar metrics={metrics} onOpen={() => openSection("monitor")} />
       {unlock && <UnlockDialog onClose={() => (setUnlock(false), reload())} />}
       <DialogHost />

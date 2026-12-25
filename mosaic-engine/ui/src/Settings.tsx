@@ -5,7 +5,6 @@ import { AudioSection } from "./Audio";
 import { BackgroundSettings } from "./Arrangement";
 import { CanvasSettings } from "./CanvasSettings";
 import { NdiSettings } from "./NdiSettings";
-import { Icon } from "./Icons";
 import { UpdatesSection } from "./Updates";
 
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -100,10 +99,8 @@ export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; 
       return "canvas";
     }
   });
-  const menu = useRef<HTMLElement>(null);
   const openTab = (t: Tab) => {
     setTab(t);
-    menu.current?.parentElement?.scrollTo(0, 0); // a page starts at its top
     try {
       localStorage.setItem(TAB_KEY, t);
     } catch {
@@ -175,7 +172,7 @@ export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; 
 
   return (
     <>
-      <nav ref={menu} className="settings-tabs" role="tablist" aria-label="Settings pages">
+      <nav className="settings-tabs" role="tablist" aria-label="Settings pages">
         {TABS.map(([id, label, title]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => openTab(id)} title={title}>
             {label}
@@ -247,9 +244,7 @@ export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; 
       <section className="list">
         <div className="list-head">
           <h3>Media</h3>
-          <button onClick={() => uploadInput.current?.click()}>
-            <Icon name="plus" size={13} /> Upload
-          </button>
+          <button onClick={() => uploadInput.current?.click()}>+ Upload</button>
         </div>
         <input
           ref={uploadInput}
@@ -287,13 +282,13 @@ export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; 
         )}
         {media.map((f) => (
           <div key={f.name} className="list-item">
-            {f.kind === "video" ? <span className="thumb video"><Icon name="play" size={13} /></span> : <img className="thumb" src={`/api/media/${encodeURIComponent(f.name)}`} alt="" />}
+            {f.kind === "video" ? <span className="thumb video">▶</span> : <img className="thumb" src={`/api/media/${encodeURIComponent(f.name)}`} alt="" />}
             <div className="list-text">
               <div>{f.name}</div>
               <small>{kb(f.bytes)}</small>
             </div>
-            <button className="icon-btn" title="Delete" onClick={async () => (await dialog.confirm(`Delete ${f.name}?`, { message: "Layers and slates that use it show nothing.", okLabel: "Delete", danger: true })) && api.deleteMedia(f.name).then(loadMedia).catch(onError)}>
-              <Icon name="trash" size={14} />
+            <button title="Delete" onClick={async () => (await dialog.confirm(`Delete ${f.name}?`, { message: "Layers and slates that use it show nothing.", okLabel: "Delete", danger: true })) && api.deleteMedia(f.name).then(loadMedia).catch(onError)}>
+              ✕
             </button>
           </div>
         ))}

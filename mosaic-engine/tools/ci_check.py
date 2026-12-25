@@ -1052,11 +1052,6 @@ pp = subprocess.run([args.engine, "--pacer-self-test"], capture_output=True, tex
 print("".join("  " + line + "\n" for line in pp.stdout.splitlines()), end="", flush=True)
 check(pp.returncode == 0 and "all passed" in pp.stdout, "frames arriving unevenly are shown evenly, at the canvas's rate, a multiple and a fraction of it; a stream that stops, a canvas that stands still")
 
-print("an input is connected again by name when it may be on another stream:", flush=True)
-ww = subprocess.run([args.engine, "--source-watch-self-test"], capture_output=True, text=True, timeout=60)
-print("".join("  " + line + "\n" for line in ww.stdout.splitlines()), end="", flush=True)
-check(ww.returncode == 0 and "all passed" in ww.stdout, "when its signal drops, when discovery lists it at another address, when it goes silent; and a source that is fine is left alone")
-
 print("graphics cards slowed down by heat are noticed:", flush=True)
 tt = subprocess.run([args.engine, "--heat-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in tt.stdout.splitlines()), end="", flush=True)

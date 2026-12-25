@@ -797,7 +797,6 @@ struct HttpApi::Impl {
                     if (in.value("w", 0) == 0 && s.value("width", 0) > 0) in["w"] = s.value("width", 0), in["h"] = s.value("height", 0);
                     in["fps"] = std::max(in.value("fps", 0.0), std::round(s.value("inputFps", 0.0) * 10) / 10);
                     in["dropped"] = in.value("dropped", int64_t{0}) + s.value("framesDropped", int64_t{0});
-                    in["moved"] = std::max(in.value("moved", int64_t{0}), s.value("moved", int64_t{0}));
                     // The count its rate is worked out from: one canvas's own receiver (the first that
                     // isn't idling), since each canvas counts from when it started.
                     if (!in.contains("from") && !e.value("idle", false) && s.contains("framesReceived")) {
