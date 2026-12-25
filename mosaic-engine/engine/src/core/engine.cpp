@@ -895,6 +895,8 @@ void Engine::drawEffectSource(SourceState& s, bool shown, double fps, uint64_t f
     int most = effects::kSoft;
     for (auto* r : {&s.fx, &s.fxNext})
         if (const effects::Effect* e = effects::find(r->id)) most = std::max(most, e->maxPixels);
+    // Windows drawing on the processor (no graphics card): small, or it holds up everything else.
+    if (renderer_.deviceName().find("Basic Render") != std::string::npos) most = 200000;
     const double shrink = std::min(1.0, std::sqrt(double(most) / (double(s.cfg.rect.w) * s.cfg.rect.h)));
     const int w = std::max(2, static_cast<int>(s.cfg.rect.w * shrink)) & ~1, h = std::max(2, static_cast<int>(s.cfg.rect.h * shrink)) & ~1;
     if (!s.texCount || s.w != w || s.h != h) {

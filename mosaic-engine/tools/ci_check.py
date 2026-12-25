@@ -625,8 +625,12 @@ with tempfile.TemporaryDirectory() as tmp:
             slow.append((round(time.time() - t0, 1), e))
             img = frame("out-3")
             check(bg["effect"]["id"] == e and ready and spread(img) > 40, f"{e} compiles and draws a picture ({shown().get('status')}, {shown().get('width')}x{shown().get('height')})")
-            with open(os.path.join(args.out, f"effect-{e}.jpg"), "wb") as f:
-                f.write(get("/api/outputs/out-3/snapshot.jpg")[1])
+            try:  # to look at afterwards (kept with the run); a slow software renderer may not answer in time
+                jpg = get("/api/outputs/out-3/snapshot.jpg")[1]
+                with open(os.path.join(args.out, f"effect-{e}.jpg"), "wb") as f:
+                    f.write(jpg)
+            except Exception as ex:
+                print(f"  (no snapshot of {e}: {ex})", flush=True)
         print(f"  slowest to get ready: {sorted(slow)[-3:]}", flush=True)
         a = frame("out-3")[2]
         check(wait_for(lambda: frame("out-3")[2] != a, timeout=10), "it moves")

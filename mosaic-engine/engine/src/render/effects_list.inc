@@ -28,7 +28,7 @@ float3 effect(float2 p, float2 res, float t, float3 a, float3 b, float3 c) {
     float bub = bubbles(p, t, 0.022, 1.0) * 0.5 + bubbles(p + 0.31, t * 1.15, 0.040, 9.0) * 0.8 + bubbles(p + 0.77, t * 1.3, 0.085, 17.0);
     col += lerp(a, c, 0.7) * bub * (0.35 + 0.5 * up);
     // The head: a slow, lumpy edge with small cells in it.
-    float edge = 0.80 + 0.030 * sin(p.x * 3.0 + t * 0.25) + 0.045 * fxNoise3(float2(p.x * 7.0, 1.0), t * 0.2);
+    float edge = 0.685 + 0.030 * sin(p.x * 3.0 + t * 0.25) + 0.045 * fxNoise3(float2(p.x * 7.0, 1.0), t * 0.2);
     float foam = smoothstep(edge - 0.012, edge + 0.012, y);
     float cells = fxNoise3(p * 38.0, t * 0.35) * 0.6 + fxNoise3(p * 90.0, t * 0.5 + 4.0) * 0.4;
     float3 head = lerp(c, lerp(c, a, 0.35), 0.75 * (1.0 - cells)) * lerp(0.90, 1.04, smoothstep(edge, edge + 0.12, y));
@@ -56,19 +56,20 @@ float3 effect(float2 p, float2 res, float t, float3 a, float3 b, float3 c) {
         col = lerp(col, a * 0.35, exp(-(hor - p.y) * 16.0) * 0.6);
     } else {
         // The stand: a dark band of seats with a few phone lights in it.
-        float top = 0.06 + 0.05 * p.x * p.x / (wide * wide * 0.25);
+        float top = 0.02 + 0.05 * p.x * p.x / (wide * wide * 0.25);
         if (p.y < top) {
-            float2 cell = floor(float2(p.x, p.y) * 150.0);
+            float2 cell = floor(p * 150.0);
+            float2 off = frac(p * 150.0) - 0.5;
             float h = fxHash2(cell, 4.0);
             float on = step(0.985, h) * (0.5 + 0.5 * sin(t * (0.6 + h) + h * 900.0));
-            col = c * 0.30 + a * 0.04 * fxHash2(cell, 2.0) + a * on * 0.55;
+            col = c * 0.30 + a * 0.04 * fxHash2(cell, 2.0) + a * on * 1.1 * smoothstep(0.45, 0.10, length(off));
         }
     }
     // Four towers, each a bank of lamps, a glow and a slow beam.
     for (int i = 0; i < 4; i++) {
         float k = float(i);
         float x = (k - 1.5) * wide * 0.29;
-        float2 at = float2(x, 0.33 - 0.04 * abs(k - 1.5));
+        float2 at = float2(x, 0.215 - 0.02 * abs(k - 1.5));
         float2 d = p - at;
         float bank = 0.0;
         float2 q = float2(d.x / 0.026, d.y / 0.026);
