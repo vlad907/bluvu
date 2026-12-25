@@ -339,7 +339,8 @@ can end up on a neighbour's stream: the picture is wrong while everything reads 
 frame also names the output it is, and:
 
 - the receiver compares that with the stream it asked for, and connects again when it differs (twice
-  at most, then it says so and leaves it; it tries again once the stream has been away and back)
+  at most, then it says so; it tries again once the stream has been away and back)
+- when that didn't help, the PC starts its player again, once (a few seconds of black)
 - the editor shows such a screen as playing the other stream, and the history names it
 - the history says when nothing is connected to an output a screen should be showing
 - once after the engine starts, the history says that every screen is right, or which aren't

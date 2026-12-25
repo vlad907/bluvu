@@ -455,6 +455,10 @@ struct HttpApi::Impl {
     // hostKey. Saved (data/paused.json), so restarting the engine doesn't put the player back over
     // the desktop someone is working on. It ends by itself, so a wall is never left dark for good.
     std::map<std::string, double> pausedUntil;
+    // Asked to start again before the PC said its player was closed: it starts again once it has
+    // been. PCs only ask every few seconds, so a stop and start within that used to do nothing
+    // (Pour House, 2026-12-24: a player that needed the restart never got it).
+    std::set<std::string> startOnceStopped;
     double pausedLeft(const std::string& host) {
         std::lock_guard lock(checkinMutex);
         auto it = pausedUntil.find(hostKey(host));
@@ -1672,8 +1676,14 @@ struct HttpApi::Impl {
                         auto it = checkins.find(hostKey(e.host));
                         if (on && (it == checkins.end() || !it->second.value("canPause", false)))
                             return sendError(res, 409, name + (it == checkins.end() ? " hasn't checked in since the engine started, so it can't be stopped from here" : " can't be stopped from here yet: update that PC first"));
-                        if (on) pausedUntil[hostKey(e.host)] = nowSeconds() + 60.0 * minutes;
-                        else pausedUntil.erase(hostKey(e.host));
+                        const std::string key = hostKey(e.host);
+                        startOnceStopped.erase(key);
+                        auto p = pausedUntil.find(key);
+                        const bool stopping = p != pausedUntil.end() && p->second > nowSeconds() && it != checkins.end() && !it->second.value("paused", false) &&
+                                              nowSeconds() - it->second.value("time", 0.0) < kEndpointOnlineSeconds;
+                        if (on) pausedUntil[key] = nowSeconds() + 60.0 * minutes;
+                        else if (stopping) p->second = std::min(p->second, nowSeconds() + 20), startOnceStopped.insert(key);
+                        else pausedUntil.erase(key);
                         savePaused();
                     }
                     history.event("receiver", name, on ? name + " stopped for remote support, for " + std::to_string(static_cast<int>(std::round(minutes))) + " min at most" : name + " started again after remote support", nowSeconds());
@@ -1738,6 +1748,10 @@ struct HttpApi::Impl {
             {
                 std::lock_guard lock(checkinMutex);
                 checkins[hostKey(host)] = body;
+                if (body.value("paused", false) && startOnceStopped.erase(hostKey(host))) {
+                    pausedUntil.erase(hostKey(host));
+                    savePaused();
+                }
             }
             const json package = receiverPackageFor(hostKey(host), body);
             // The PC belongs to the first canvas whose layout lists it (receiver groups per canvas).

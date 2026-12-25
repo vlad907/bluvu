@@ -168,6 +168,23 @@ try:
     vw.receiver_call = lambda *a, **k: {"displays": [{"index": 1, "status": "wrong stream", "wrongStream": "Out_11"}]}
     panel = vw.receiver_panels()[0][0]
     check(panel["playing"] == "MEDIA (Out_11)" and panel["reachable"], "a wrong stream is reported by its name, not as playing the right one")
+    restarts, now = [], {"d": {"index": 1, "label": "One", "wrongStream": "Out_11", "gaveUp": False}}
+    vw.receiver_call = lambda *a, **k: {"displays": [now["d"]]}
+    restart, vw.restart_player = vw.restart_player, restarts.append
+    vw.watch_streams()
+    check(not restarts, "while the player is still trying by itself it's left alone")
+    now["d"]["gaveUp"] = True
+    for _ in range(3):
+        vw.watch_streams()
+    check(len(restarts) == 1, "when that didn't help the player is started again, once")
+    now["d"] = {"index": 1, "label": "One", "wrongStream": "", "gaveUp": False}
+    vw.watch_streams()
+    vw.receiver_state["right_since"] -= 130
+    vw.watch_streams()
+    now["d"] = {"index": 1, "label": "One", "wrongStream": "Out_11", "gaveUp": True}
+    vw.watch_streams()
+    check(len(restarts) == 2, "and again only after every screen was right for a while")
+    vw.restart_player = restart
     vw.receiver_call, vw.config["receiver_displays"] = real, saved
 
     vw.config["paused_until"] = time.time() + 30 * 86400

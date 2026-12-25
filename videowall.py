@@ -1349,6 +1349,26 @@ def restart_player(reason):
     sync_receiver()
 
 
+def watch_streams():
+    """The receiver connects again by itself when a screen gets another output's stream. When that
+    didn't help it's started again, once (its screens go black for a few seconds): a fresh start is
+    what put it right on 2026-12-24. Not again until every screen has been right for two minutes."""
+    status = receiver_call("GET", "/status")
+    if not status:
+        return
+    displays = status.get("displays") or []
+    if any(d.get("wrongStream") for d in displays):
+        receiver_state["right_since"] = None
+        stuck = [d for d in displays if d.get("gaveUp")]
+        if stuck and not receiver_state.get("restarted_for_stream"):
+            receiver_state["restarted_for_stream"] = True
+            restart_player("%s kept getting another screen's stream" % (stuck[0].get("label") or "a screen"))
+        return
+    receiver_state["right_since"] = receiver_state.get("right_since") or time.time()
+    if time.time() - receiver_state["right_since"] > 120:
+        receiver_state["restarted_for_stream"] = False
+
+
 def stop_receiver():
     proc = receiver_state["proc"]
     receiver_state["proc"] = None
@@ -1760,6 +1780,7 @@ def watchdog_tick():
         return
     if receiver_mode():
         check_new_receiver()
+        watch_streams()
         sync_receiver()  # restarts it if it stopped, and gives it its displays again
         return
     expected = panels()
