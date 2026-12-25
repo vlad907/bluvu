@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, currentCanvas, storedKey, type Layout, type Output, type Rect } from "./api";
 import { toast } from "./Dialogs";
+import { Icon } from "./Icons";
 
 const PATTERN_NAME = "Alignment (temporary)";
 
@@ -144,12 +145,12 @@ export function BezelPanel({ layout, ids, onClose, onError }: { layout: Layout; 
     const shown = unit === "px" ? px : Math.round((px / pxPerMm) * 10) / 10;
     const toPx = (v: number) => (unit === "px" ? v : v * pxPerMm);
     return (
-      <div className="bezel-field wide-note">
+      <div className="bezel-field">
         <div className="bezel-label">
           <span>{label}</span>
           <span className="bezel-value">
             <button onClick={() => update({ ...gap, [axis]: px - 1 })} title="1 px less">
-              −
+              <Icon name="minus" size={13} />
             </button>
             <input
               type="number"
@@ -159,7 +160,7 @@ export function BezelPanel({ layout, ids, onClose, onError }: { layout: Layout; 
             />
             <small>{unit}</small>
             <button onClick={() => update({ ...gap, [axis]: px + 1 })} title="1 px more">
-              +
+              <Icon name="plus" size={13} />
             </button>
           </span>
         </div>
@@ -182,6 +183,7 @@ export function BezelPanel({ layout, ids, onClose, onError }: { layout: Layout; 
       {!grid.regular && <small className="warn">The rows have different numbers of displays; gaps are applied row by row from the left.</small>}
 
       <div className="group">
+        <h3>Gap</h3>
         <div className="seg">
           {(["px", "mm"] as const).map((u) => (
             <button key={u} className={unit === u ? "on" : ""} onClick={() => setUnit(u)}>
@@ -190,7 +192,7 @@ export function BezelPanel({ layout, ids, onClose, onError }: { layout: Layout; 
           ))}
         </div>
         {unit === "mm" && (
-          <label className="field wide">
+          <label className="field stack">
             <span>Picture width of one display (mm), from edge to edge of the lit area</span>
             <input type="number" value={pictureMm} onChange={(e) => setPictureMm(Math.max(1, +e.target.value))} />
           </label>
@@ -198,7 +200,7 @@ export function BezelPanel({ layout, ids, onClose, onError }: { layout: Layout; 
         {field("x", "Between columns")}
         {field("y", "Between rows")}
         {unit === "mm" && (
-          <small className="muted wide-note">
+          <small className="muted">
             Measure from the edge of one picture to the edge of the next: both bezels plus any gap. {grid.colW[0]} px ÷ {pictureMm} mm ={" "}
             {pxPerMm.toFixed(3)} px/mm.
           </small>
@@ -210,7 +212,7 @@ export function BezelPanel({ layout, ids, onClose, onError }: { layout: Layout; 
         <button className={pattern ? "primary" : ""} onClick={togglePattern}>
           {pattern ? "Hide alignment pattern" : "Show alignment pattern"}
         </button>
-        <small className="muted wide-note">
+        <small className="muted">
           Shows a test pattern over these displays only. Adjust until its circle and lines run straight across the bezels.
         </small>
       </div>

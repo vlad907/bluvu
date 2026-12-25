@@ -12,7 +12,7 @@ Each tick, the render thread:
 
 Every output of that tick carries the same engine `frameId` and the same NDI `timecode`. The frame id is also:
 - drawn in the test pattern, as digits and a binary strip
-- sent as NDI metadata: `<mosaic frame_id="N"/>`
+- sent as NDI metadata: `<mosaic frame_id="N" output="Mosaic_Output_01"/>`
 
 How it's measured:
 - **frames on all outputs** (`sync.completeRatio` in `/api/metrics`): the share of

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { dialog, toast } from "./Dialogs";
 import { api, currentCanvas, switchCanvas, type CanvasInfo, type Layout, type LayoutSummary, type Output, type Source } from "./api";
 import { COLORS } from "./CanvasEditor";
+import { Icon } from "./Icons";
 
 const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 
@@ -54,7 +55,7 @@ function CanvasPick({ onError }: { onError: (e: unknown) => void }) {
   if (!list.length) return null;
   return (
     <>
-      <label className="tb-field layout-pick" title={problems.length ? problems.join("\n") : "The canvas you're editing. Each canvas runs at the same time, with its own displays and receiving PCs."}>
+      <label className={`pick shrinks${problems.length ? " keep-label" : ""}`} title={problems.length ? problems.join("\n") : "The canvas you're editing. Each canvas runs at the same time, with its own displays and receiving PCs."}>
         <span>Canvas{problems.length ? " ⚠" : ""}</span>
         <select value={current?.id ?? ""} onChange={(e) => switchCanvas(list.find((c) => c.id === e.target.value)?.primary ? "" : e.target.value)}>
           {list.map((c) => (
@@ -66,13 +67,14 @@ function CanvasPick({ onError }: { onError: (e: unknown) => void }) {
         </select>
       </label>
       <button className="ghost" title="Add a canvas: another wall or receiver group, running at the same time" onClick={add}>
-        + Canvas
+        <Icon name="plus" size={13} /> Canvas
       </button>
       {current && !current.primary && (
         <button className="ghost" title="Stop this canvas (its layout stays saved)" onClick={stop}>
           Stop canvas
         </button>
       )}
+      <span className="divider" />
     </>
   );
 }
@@ -118,7 +120,7 @@ export function LayoutBar({
         Mosaic
       </div>
       <CanvasPick onError={onError} />
-      <label className="tb-field layout-pick" title="The layout on this canvas: displays, groups, sources and endpoints">
+      <label className="pick shrinks" title="The layout on this canvas: displays, groups, sources and endpoints">
         <span>Layout</span>
         <select value={layout.id} onChange={(e) => run(api.activate(e.target.value))}>
           {layouts.map((l) => (
@@ -136,7 +138,7 @@ export function LayoutBar({
           if (name) run(api.saveAs(name).then((l) => (toast(`Saved "${name}"`), api.activate(l.id))));
         }}
       >
-        Save as…
+        Save as
       </button>
       <button
         className="ghost"
@@ -152,11 +154,11 @@ export function LayoutBar({
           if (id) run(api.deleteLayout(id).then(() => toast("Layout deleted")));
         }}
       >
-        Delete…
+        Delete
       </button>
       <span className="spacer" />
-      <label className="tb-field">
-        <span>Canvas</span>
+      <label className="pick shrinks size" title="Canvas size">
+        <span>Size</span>
         <select
           value={presets.some(([, w, h]) => `${w}x${h}` === canvasKey) ? canvasKey : "custom"}
           onChange={(e) => {
@@ -178,7 +180,7 @@ export function LayoutBar({
           <option value="custom">{presets.some(([, w, h]) => `${w}x${h}` === canvasKey) ? "Custom…" : `${layout.canvas.width} × ${layout.canvas.height}`}</option>
         </select>
       </label>
-      <label className="tb-field">
+      <label className="pick">
         <span>FPS</span>
         <select value={layout.frameRate} onChange={(e) => run(api.putLayout({ frameRate: +e.target.value }))}>
           {[24, 25, 30, 50, 59.94, 60].map((f) => (
@@ -188,7 +190,7 @@ export function LayoutBar({
           ))}
         </select>
       </label>
-      <label className="tb-field" title="Receiving PCs show each frame this long after it's made, so network stalls shorter than this don't show. Off for live cameras; about 300 ms for playback (delay the audio to match).">
+      <label className="pick" title="Receiving PCs show each frame this long after it's made, so network stalls shorter than this don't show. Off for live cameras; about 300 ms for playback (delay the audio to match).">
         <span>Buffer</span>
         <select value={layout.receiverBufferMs ?? 0} onChange={(e) => run(api.putLayout({ receiverBufferMs: +e.target.value }))}>
           {[0, 100, 200, 300, 400, 500].map((ms) => (
@@ -206,6 +208,7 @@ export function LayoutBar({
 export function OutputList({
   layout,
   selectedId,
+  selectedWall,
   onSelect,
   onAdd,
   onWall,
@@ -213,14 +216,15 @@ export function OutputList({
 }: {
   layout: Layout;
   selectedId: string | null;
+  selectedWall?: string | null; // the group open in the right panel
   onSelect: (id: string) => void;
   onAdd: () => void;
   onWall: (id: string | null) => void; // null = new group
   onToggle: (id: string, enabled: boolean) => void;
 }) {
   const colour = (id: string) => COLORS[layout.outputs.findIndex((o) => o.id === id) % COLORS.length];
-  const row = (o: Output, grouped: boolean) => (
-    <div key={o.id} className={`list-item${o.id === selectedId ? " selected" : ""}${grouped ? " grouped" : ""}`} onClick={() => onSelect(o.id)}>
+  const row = (o: Output) => (
+    <div key={o.id} className={`list-item${o.id === selectedId ? " selected" : ""}`} onClick={() => onSelect(o.id)}>
       <span className="swatch" style={{ background: colour(o.id) }} />
       <div className="list-text">
         <div>{o.name}</div>
@@ -231,7 +235,8 @@ export function OutputList({
       </div>
       <input
         type="checkbox"
-        title="enabled"
+        title="Enabled"
+        aria-label={`${o.name} enabled`}
         checked={o.enabled}
         onClick={(e) => e.stopPropagation()}
         onChange={(e) => onToggle(o.id, e.target.checked)}
@@ -242,29 +247,31 @@ export function OutputList({
   return (
     <section className="list">
       <div className="list-head">
-        <h3>Outputs ({layout.outputs.length})</h3>
-        <span>
-          <button onClick={() => onWall(null)} title="A grid of displays with bezel gaps, or one display (1 × 1)">
-            + Group
-          </button>{" "}
-          <button onClick={onAdd}>+ Output</button>
-        </span>
+        <h3>
+          Outputs <small>{layout.outputs.length}</small>
+        </h3>
+        <button onClick={() => onWall(null)} title="A grid of displays with bezel gaps, or one display (1 × 1)">
+          <Icon name="plus" size={13} /> Group
+        </button>
+        <button onClick={onAdd}>
+          <Icon name="plus" size={13} /> Output
+        </button>
       </div>
       {layout.walls.map((w) => (
         <div key={w.id}>
-          <div className="group-head" onClick={() => onWall(w.id)} title="Edit this group">
+          <div className={`group-head${w.id === selectedWall ? " selected" : ""}`} onClick={() => onWall(w.id)} title="Edit this group">
             <span className="grow">
-              <b>{w.name}</b> · {w.cols} × {w.rows} · {w.outputWidth}×{w.outputHeight}
+              <b>{w.name}</b> {w.cols} × {w.rows} · {w.outputWidth}×{w.outputHeight}
               {w.rotation ? ` ↻${w.rotation}°` : ""}
               {w.gapX || w.gapY ? ` · gaps ${w.gapX}/${w.gapY}` : ""}
             </span>
-            <span>✎</span>
+            <Icon name="edit" size={14} />
           </div>
-          {layout.outputs.filter((o) => o.group === w.id).map((o) => row(o, true))}
+          {layout.outputs.filter((o) => o.group === w.id).map((o) => row(o))}
         </div>
       ))}
       {layout.walls.length > 0 && standalone.length > 0 && <div className="group-head plain">Standalone</div>}
-      {standalone.map((o) => row(o, false))}
+      {standalone.map((o) => row(o))}
     </section>
   );
 }
@@ -312,7 +319,9 @@ export function SourcesPanel({
   return (
     <section className="list">
       <div className="list-head">
-        <h3 title="The top layer is drawn over the ones below it">Layers (top first)</h3>
+        <h3 title="The top layer is drawn over the ones below it">
+          Layers <small>top first</small>
+        </h3>
         <select
           value=""
           onChange={(e) => {
@@ -363,15 +372,15 @@ export function SourcesPanel({
           >
             <div className="layer-btns" onClick={(e) => e.stopPropagation()}>
               <button title="Bring forward" disabled={index === n - 1} onClick={() => onReorder(s.id, index + 1)}>
-                ▲
+                <Icon name="up" size={12} />
               </button>
               <button title="Send backward" disabled={index === 0} onClick={() => onReorder(s.id, index - 1)}>
-                ▼
+                <Icon name="down" size={12} />
               </button>
             </div>
             <div className="list-text">
               <div>
-                {s.name} <small>({s.type === "ndi" ? "NDI" : s.type === "solid" ? "colour" : s.type === "image" ? "image" : s.type === "video" ? "video" : s.type === "capture" ? "capture" : "pattern"})</small>
+                {s.name} <small>{s.type === "ndi" ? "NDI" : s.type === "solid" ? "colour" : s.type === "image" ? "image" : s.type === "video" ? "video" : s.type === "capture" ? "capture" : "pattern"}</small>
                 {i === 0 && n > 1 && <span className="layer-badge">top</span>}
               </div>
               <small>
@@ -384,7 +393,8 @@ export function SourcesPanel({
             </div>
             <input
               type="checkbox"
-              title="enabled"
+              title="Enabled"
+              aria-label={`${s.name} enabled`}
               checked={s.enabled}
               onClick={(e) => e.stopPropagation()}
               onChange={(e) => run(api.patchSource(s.id, { enabled: e.target.checked }))}
@@ -431,7 +441,7 @@ export function ScenesPanel({ layout, onChanged, onError }: { layout: Layout; on
             if (name) run(api.saveScene(name).then(() => toast(`Scene "${name}" saved`)));
           }}
         >
-          + Save
+          <Icon name="plus" size={13} /> Save
         </button>
       </div>
       {layout.scenes.length === 0 && <small className="muted">Save the current sources to switch back to them later.</small>}
@@ -441,14 +451,14 @@ export function ScenesPanel({ layout, onChanged, onError }: { layout: Layout; on
             <div>{sc.name}</div>
             <small>{sc.sources.length} source(s)</small>
           </div>
-          <button title="Recall" onClick={() => run(api.recallScene(sc.id, fade))}>
-            ▶
+          <button className="icon-btn" title="Recall" onClick={() => run(api.recallScene(sc.id, fade))}>
+            <Icon name="play" size={14} />
           </button>
-          <button title="Overwrite with the current sources" onClick={async () => (await dialog.confirm(`Overwrite "${sc.name}"?`, { message: "It will hold the current sources.", okLabel: "Overwrite" })) && run(api.saveScene(sc.name))}>
-            ⟳
+          <button className="icon-btn" title="Overwrite with the current sources" onClick={async () => (await dialog.confirm(`Overwrite "${sc.name}"?`, { message: "It will hold the current sources.", okLabel: "Overwrite" })) && run(api.saveScene(sc.name))}>
+            <Icon name="overwrite" size={14} />
           </button>
-          <button title="Delete" onClick={async () => (await dialog.confirm(`Delete scene "${sc.name}"?`, { okLabel: "Delete", danger: true })) && run(api.deleteScene(sc.id))}>
-            ✕
+          <button className="icon-btn" title="Delete" onClick={async () => (await dialog.confirm(`Delete scene "${sc.name}"?`, { okLabel: "Delete", danger: true })) && run(api.deleteScene(sc.id))}>
+            <Icon name="trash" size={14} />
           </button>
         </div>
       ))}

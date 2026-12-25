@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import type { Layout, Rect } from "./api";
+import { createPortal } from "react-dom";
+import type { EndpointDisplay, Layout, Rect } from "./api";
+import { Icon } from "./Icons";
 import { LivePreview } from "./LivePreview";
 
 type Handle = "move" | "rotate" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -117,6 +119,40 @@ function bounds(rects: Rect[]): Rect {
   return { x, y, w: x2 - x, h: y2 - y };
 }
 
+// Which PC shows each output, for the Endpoints section: one colour per PC, by output id.
+export interface ShownBy {
+  pc: string; // endpoint id
+  name: string;
+  color: string;
+  displays: (Pick<EndpointDisplay, "part"> & { index: number })[];
+}
+export const pcColor = (layout: Layout, id: string) => COLORS[Math.max(0, layout.endpoints.findIndex((e) => e.id === id)) % COLORS.length];
+export function shownByPc(layout: Layout): Map<string, ShownBy[]> {
+  const map = new Map<string, ShownBy[]>();
+  for (const e of layout.endpoints)
+    e.displays.forEach((d, i) => {
+      if (!d.output) return;
+      const list = map.get(d.output) ?? [];
+      if (!map.has(d.output)) map.set(d.output, list);
+      let mine = list.find((x) => x.pc === e.id);
+      if (!mine) list.push((mine = { pc: e.id, name: e.name, color: pcColor(layout, e.id), displays: [] }));
+      mine.displays.push({ index: i + 1, part: d.part });
+    });
+  return map;
+}
+
+// Where one cell of an output's picture lies in the output's frame on the canvas, in percent. The
+// picture is turned clockwise by the output's rotation, so the cell is turned back.
+function cellBox(part: EndpointDisplay["part"], rotation: number) {
+  if (!part) return { left: 0, top: 0, width: 100, height: 100 };
+  const w = 100 / part.cols, h = 100 / part.rows;
+  const u = ((part.index - 1) % part.cols) * w, v = Math.floor((part.index - 1) / part.cols) * h;
+  if (rotation === 90) return { left: v, top: 100 - u - w, width: h, height: w };
+  if (rotation === 180) return { left: 100 - u - w, top: 100 - v - h, width: w, height: h };
+  if (rotation === 270) return { left: 100 - v - h, top: u, width: h, height: w };
+  return { left: u, top: v, width: w, height: h };
+}
+
 interface Item {
   id: string;
   label: string;
@@ -135,6 +171,7 @@ export function CanvasEditor({
   selectedId,
   snap,
   smart,
+  zoomBar,
   onSelect,
   onRectChange,
   onAngleChange,
@@ -142,12 +179,15 @@ export function CanvasEditor({
   multi = [],
   onMulti = () => {},
   onMultiMove = () => {},
+  shownBy,
+  pc = null,
 }: {
   layout: Layout;
   mode: EditMode;
   selectedId: string | null;
   snap: number;
   smart: boolean;
+  zoomBar: HTMLElement | null; // where in the toolbar the zoom buttons go
   onSelect: (id: string | null) => void;
   onRectChange: (id: string, rect: Rect, final: boolean) => void;
   onAngleChange: (id: string, angle: number, final: boolean) => void;
@@ -155,6 +195,8 @@ export function CanvasEditor({
   multi?: string[]; // outputs selected together (Shift / Ctrl-click, Shift-drag a box)
   onMulti?: (ids: string[]) => void;
   onMultiMove?: (ids: string[], dx: number, dy: number) => void;
+  shownBy?: Map<string, ShownBy[]>; // colours the frames by the PC that shows them; a click then only selects
+  pc?: string | null; // the PC whose frames stand out
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ w: 800, h: 450 });
@@ -329,6 +371,7 @@ export function CanvasEditor({
     }
     if (multi.length) onMulti([]);
     onSelect(it.id);
+    if (shownBy && handle === "move") return; // picking a PC must not nudge what it shows
     const box = (e.currentTarget.closest(".slice") ?? e.currentTarget).getBoundingClientRect();
     // A single-display group moves as a group, so the group remembers where it is.
     const solo = handle === "move" && it.group ? groups.find((g) => g.id === it.group && g.count === 1) : undefined;
@@ -423,7 +466,46 @@ export function CanvasEditor({
     return () => (window.removeEventListener("keydown", down), window.removeEventListener("keyup", up));
   });
 
+  // The chosen frame's position and size, upright whatever its tilt.
+  const chosen = multi.length < 2 ? items.find((it) => it.id === selectedId) : undefined;
+  const sizeTag = (() => {
+    if (!chosen) return null;
+    const r = shift(live[chosen.id] ?? chosen.rect, chosen.group, chosen.id);
+    const a = liveAngle[chosen.id] ?? chosen.angle;
+    const t = (a * Math.PI) / 180;
+    const reach = (Math.abs(r.w * Math.sin(t)) + Math.abs(r.h * Math.cos(t))) / 2;
+    // Inside the frame where there's room, so it doesn't cover the name of the one below.
+    const inside = !a && r.h * scale > 70 && r.w * scale > 170;
+    return (
+      <span className="size-tag" style={{ left: (r.x + r.w / 2) * scale, top: (r.y + r.h / 2 + reach) * scale + (inside ? -26 : 8) }}>
+        {`${r.x}, ${r.y}   ${r.w} × ${r.h}${a ? `   ${+a.toFixed(1)}°` : ""}`}
+      </span>
+    );
+  })();
+
+  const zoomButtons = (
+    <>
+      <button onClick={() => zoomAt(0.8)} title="Zoom out (-)" aria-label="Zoom out">
+        <Icon name="minus" size={14} />
+      </button>
+      <span className="zoom-value" title="Zoom (relative to fitting the canvas)">
+        {Math.round((view?.zoom ?? 1) * 100)}%
+      </span>
+      <button onClick={() => zoomAt(1.25)} title="Zoom in (+)" aria-label="Zoom in">
+        <Icon name="plus" size={14} />
+      </button>
+      <button onClick={() => setView(null)} title="Fit the canvas (Shift+1)">
+        Fit
+      </button>
+      <button disabled={!selectedRect} onClick={() => selectedRect && zoomTo(selectedRect)} title="Zoom to the selection, or its whole group (Shift+2)">
+        Selection
+      </button>
+    </>
+  );
+
   return (
+    <>
+    {zoomBar && createPortal(zoomButtons, zoomBar)}
     <div
       className={`stage${panning ? " panning" : ""}`}
       ref={stageRef}
@@ -438,23 +520,6 @@ export function CanvasEditor({
         zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
       }}
     >
-      <div className="zoom-bar" onPointerDown={(e) => e.stopPropagation()}>
-        <button onClick={() => zoomAt(0.8)} title="Zoom out (-)">
-          −
-        </button>
-        <span className="zoom-value" title="Zoom (relative to fitting the canvas)">
-          {Math.round((view?.zoom ?? 1) * 100)}%
-        </span>
-        <button onClick={() => zoomAt(1.25)} title="Zoom in (+)">
-          +
-        </button>
-        <button onClick={() => setView(null)} title="Fit the canvas (Shift+1)">
-          Fit
-        </button>
-        <button disabled={!selectedRect} onClick={() => selectedRect && zoomTo(selectedRect)} title="Zoom to the selection, or its whole group (Shift+2)">
-          Selection
-        </button>
-      </div>
       <div className="canvas" style={{ width: cw * scale, height: ch * scale, left: origin.x, top: origin.y }}>
         <LivePreview target="canvas" className="canvas-preview" />
         {items.map((it) => {
@@ -462,25 +527,46 @@ export function CanvasEditor({
           const angle = liveAngle[it.id] ?? it.angle;
           const inMulti = multi.length > 1 && multi.includes(it.id);
           const selected = !inMulti && it.id === selectedId && multi.length < 2;
+          const pcs = shownBy?.get(it.id) ?? [];
+          const mine = pcs.find((p) => p.pc === pc);
+          const color = shownBy ? (mine ?? pcs[0])?.color ?? "#757982" : it.color;
+          const label = !shownBy ? it.label : `${pcs.map((p) => p.name).join(", ") || "No PC"} · ${it.label}`;
+          const rotation = layout.outputs.find((o) => o.id === it.id)?.rotation ?? 0;
           return (
             <div
               key={it.id}
-              className={`slice${selected ? " selected" : ""}${inMulti ? " multi" : ""}${it.enabled ? "" : " disabled"}${mode === "sources" ? " src" : ""}`}
+              className={`slice${selected ? " selected" : ""}${inMulti ? " multi" : ""}${it.enabled ? "" : " disabled"}${mode === "sources" ? " src" : ""}${shownBy ? " by-pc" : ""}${mine ? " mine" : ""}${shownBy && ((pc && !mine) || !pcs.length) ? " faded" : ""}`}
               style={{
                 left: r.x * scale,
                 top: r.y * scale,
                 width: r.w * scale,
                 height: r.h * scale,
-                borderColor: it.color,
+                borderColor: color,
                 transform: angle ? `rotate(${angle}deg)` : undefined,
               }}
               onPointerDown={(e) => begin(e, it, "move")}
             >
-              <span className="slice-label" style={{ background: it.color }}>
-                {it.label}
+              {(mine ? [mine] : pcs).flatMap((p) =>
+                p.displays.map((d) => {
+                  const c = cellBox(d.part, rotation);
+                  return (
+                    <span
+                      key={p.pc + d.index}
+                      className="pc-cell"
+                      title={`${p.name} · Display ${d.index}`}
+                      style={{ left: `${c.left}%`, top: `${c.top}%`, width: `${c.width}%`, height: `${c.height}%`, borderColor: p.color, background: `${p.color}${mine ? "4d" : "1f"}` }}
+                    >
+                      <b style={{ background: p.color, transform: angle ? `rotate(${-angle}deg)` : undefined }}>{d.index}</b>
+                    </span>
+                  );
+                }),
+              )}
+              <span className="slice-label" title={label}>
+                <i style={{ background: color }} />
+                <span>{label}</span>
               </span>
               <span className="slice-size">
-                {r.x},{r.y} {r.w}×{r.h}
+                {r.x}, {r.y} &nbsp;{r.w} × {r.h}
               </span>
               {selected &&
                 (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as Handle[]).map((h) => (
@@ -500,11 +586,12 @@ export function CanvasEditor({
               return (
                 <div key={g.id} className="group-frame" style={{ left: r.x * scale, top: r.y * scale, width: r.w * scale, height: r.h * scale }}>
                   <span className="group-tab" title="Drag to move the whole group" onPointerDown={(e) => beginGroup(e, g)}>
-                    ⠿ {g.name}
+                    <Icon name="grip" size={11} /> {g.name}
                   </span>
                 </div>
               );
             })}
+        {sizeTag}
         {guides.x.map((x, i) => (
           <div key={`gx${i}`} className="guide v" style={{ left: x * scale }} />
         ))}
@@ -519,5 +606,6 @@ export function CanvasEditor({
         />
       )}
     </div>
+    </>
   );
 }

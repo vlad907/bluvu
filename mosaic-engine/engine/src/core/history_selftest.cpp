@@ -56,6 +56,9 @@ int historySelfTest() {
     d["inputs"][0]["dropped"] = 7;
     e = deriveEvents(a, d, st);
     check(e.size() == 1 && has(e, "input", "7 frames dropped"), "frames dropped on the way in");
+    d["inputs"][0]["dropped"] = 0, d["inputs"][0]["moved"] = 1;
+    e = deriveEvents(a, d, st);
+    check(e.size() == 1 && has(e, "input", "BOX1 came back at another network address"), "an input that came back at another address");
 
     // An input delivering fewer frames than it says it sends.
     {
@@ -150,6 +153,48 @@ int historySelfTest() {
     updated["receivers"][0]["version"] = "bbb";
     e = deriveEvents(off, updated, st);
     check(has(e, "receiver", "back online") && has(e, "receiver", "from version aaa to bbb"), "back online, on another version");
+
+    // Every screen on its own stream?
+    {
+        HistoryState sc;
+        auto with = [&](double t, int conn, const char* wrong, int reconnects) {
+            json j = snap(t);
+            j["receivers"][0].erase("freezes");
+            j["canvases"][0]["outputs"][0]["conn"] = conn;
+            j["receivers"][0]["shows"] = json::array({{{"index", 4}, {"canvas", "canvas-1"}, {"output", "out-1"}, {"name", "Centre"}, {"wrong", wrong}, {"checked", true}, {"reconnects", reconnects}, {"playing", true}}});
+            return j;
+        };
+        json s0 = with(1000, 2, "", 0), s1 = with(1050, 2, "", 0);
+        check(deriveEvents(nullptr, s0, sc).empty(), "screens: nothing said right after the start");
+        auto ev = deriveEvents(s0, s1, sc);
+        check(ev.size() == 1 && has(ev, "check", "all 1 screens are on their own stream"), "screens: all right is said once the PCs are back");
+        json w1 = with(1055, 2, "Inside_Bar_11", 1);
+        ev = deriveEvents(s1, w1, sc);
+        check(ev.size() == 2 && has(ev, "check", "connected again") && has(ev, "check", "Centre is showing Inside_Bar_11 instead"), "screens: another screen's stream is named, though the connections look right");
+        check(deriveEvents(w1, with(1060, 2, "Inside_Bar_11", 1), sc).empty(), "screens: and said once");
+        json gone = with(1062, 2, "", 1);
+        gone["receivers"][0]["online"] = false;
+        gone["receivers"][0].erase("shows");
+        ev = deriveEvents(w1, gone, sc);
+        check(!has(ev, "check", "no longer"), "screens: a PC going away isn't taken for fixed");
+        ev = deriveEvents(w1, with(1065, 2, "", 1), sc);
+        check(ev.size() == 1 && has(ev, "check", "no longer showing another"), "screens: and when it's over");
+        json n0 = with(1070, 0, "", 1), n1 = with(1080, 0, "", 1), n2 = with(1091, 0, "", 1);
+        ev = deriveEvents(n0, n0, sc);
+        auto ev1 = deriveEvents(n0, n1, sc), ev2 = deriveEvents(n1, n2, sc), ev3 = deriveEvents(n2, with(1100, 0, "", 1), sc);
+        check(!has(ev, "check", "") && ev1.empty() && ev2.size() == 1 && has(ev2, "check", "nothing is connected to Centre, though rcv00") && ev3.empty(),
+              "screens: an output nobody is connected to, after 20 s, once");
+        json idle = with(1200, 0, "", 1);
+        idle["receivers"][0].erase("shows");
+        deriveEvents(n2, idle, sc);
+        ev = deriveEvents(idle, [&] { json x = idle; x["t"] = 1300; return x; }(), sc);
+        check(ev.empty(), "screens: a PC stopped for remote support isn't a warning");
+        HistoryState late;
+        json bad = with(2000, 0, "", 0);
+        deriveEvents(nullptr, bad, late);
+        ev = deriveEvents(bad, with(2121, 0, "", 0), late);
+        check(has(ev, "check", "after the start, these screens are not on their own stream: Centre (rcv00)"), "screens: which ones are wrong after the start");
+    }
 
     // The network: a flood of traffic meant for everyone, and an adapter discarding packets, on
     // the media server and on a receiving PC; each said once when it starts and once when it's over.

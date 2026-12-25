@@ -45,7 +45,7 @@ if ((Get-ScheduledTask -TaskName "VideoWallControl" -ErrorAction SilentlyContinu
     if ($cfg.mosaic.enabled -ne $false) {
         $cfg.mosaic | Add-Member -Force -NotePropertyName enabled -NotePropertyValue $false
         $cfg | ConvertTo-Json -Depth 20 | Set-Content -Path $DashConfig -Encoding UTF8
-        Write-Host "The dashboard on this PC no longer starts its own engine ('Run engine' turned off)."
+        Write-Host "The dashboard on this PC no longer starts its own engine ('Run it on this PC' turned off)."
         Stop-ScheduledTask -TaskName "VideoWallControl" -ErrorAction SilentlyContinue
         Start-ScheduledTask -TaskName "VideoWallControl"
     }

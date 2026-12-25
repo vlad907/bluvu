@@ -139,7 +139,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Downloads from a YouTube link are done by yt-dlp; here a stand-in that prints what it prints
     # and writes a file where it would (tools/fake_ytdlp.py), so nothing is fetched from anywhere.
     quote = (lambda s: f'"{s}"') if os.name == "nt" else (lambda s: "'" + s + "'")
-    fake_env = dict(os.environ, MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
+    fake_env = dict(os.environ, MOSAIC_ROLLOUT_PROOF_S="1", MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci",
                              "--port", str(args.port), "--ui", os.path.join(root, "ui", "dist")], stderr=log, stdout=log, env=fake_env)
     try:
@@ -785,6 +785,40 @@ with tempfile.TemporaryDirectory() as tmp:
         check(r["endpoint"]["player"] == "mosaic", "the check-in tells the PC to use the Mosaic Receiver")
         e = next(x for x in json.loads(get("/api/endpoints")[1])["endpoints"] if x["id"] == "wall-pc")
         check(e["receiver"]["spreadMax10s"] == 0 and e["displays"][0]["shownFrameId"] == 1234, "the receiver's sync status reaches the editor")
+        own = e["displays"][0]["stream"]
+        report = lambda wrong, playing: call("POST", "/api/endpoints/checkin", {"host": "wall-pc", "screens": [], "panels": [{"index": 1, "reachable": True, "playing": playing}],
+                                             "receiver": {"displays": [{"index": 1, "shownFrameId": 1, "wrongStream": wrong, "reconnects": 0}]}})
+        shown = lambda: next(x for x in json.loads(get("/api/endpoints")[1])["endpoints"] if x["id"] == "wall-pc")["displays"][0]
+        report("Another_Output", "PC (Another_Output)")
+        d = shown()
+        check(d["ok"] is False and d["wrongStream"] == "Another_Output", "a screen getting another output's stream isn't reported as playing")
+        said = lambda: any("instead of its own stream" in x.get("text", "") for x in json.loads(get("/api/system/history?tail=400")[1])["lines"])
+        check(wait_for(lambda: report("Another_Output", "PC (Another_Output)") and said(), timeout=20, every=1), "and the history says which screen, and what it shows")
+        report("", own)
+        check(shown()["ok"] is True, "back on its own stream, it reads as playing")
+
+        print("a new receiver goes to one PC at a time:", flush=True)
+        newest = json.loads(get("/api/receiver/package")[1])["version"]
+
+        def gets(host, has, **more):
+            r = call("POST", "/api/endpoints/checkin", dict({"host": host, "screens": [], "panels": [], "receiverVersion": has, "receiver": {"displays": []}}, **more))
+            return r["receiverPackage"]["available"]
+
+        if newest:
+            check(gets("no-player", "") is True, "a PC with none gets it straight away")
+            check(gets("old-dashboard", "old") is False, "a PC that couldn't go back to its old one isn't given a new one")
+            check(gets("pc-a", "old", keepsOldReceiver=True) is True, "the first PC gets it")
+            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "the second waits")
+            gets("pc-a", "old", keepsOldReceiver=True, receiverUpdate="the new player doesn't start on this PC")
+            time.sleep(1.2)
+            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "still, when the first couldn't run it")
+            gets("pc-a", newest, keepsOldReceiver=True)
+            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "and until the first has run it a while")
+            time.sleep(1.2)
+            gets("pc-a", newest, keepsOldReceiver=True)
+            check(gets("pc-b", "old", keepsOldReceiver=True) is True, "then it's the second one's turn")
+        else:
+            print("  (no receiver built beside the engine: skipped)")
 
         print("switching one screen of a PC off (black), the PC stays on:", flush=True)
         e = call("POST", "/api/endpoints/wall-pc/displays/2/blank", {"on": True})
@@ -885,6 +919,10 @@ with tempfile.TemporaryDirectory() as tmp:
         check(ep["pausedSecondsLeft"] <= 4 * 3600, "never for more than 4 hours")
         ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": False})
         check(ep["pausedSecondsLeft"] == 0 and checkin()["endpoint"]["pausedSeconds"] == 0, "and started again when asked")
+        call("POST", "/api/endpoints/quad-pc/pause", {"on": True})
+        ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": False})
+        check(0 < ep["pausedSecondsLeft"] <= 20 and checkin()["endpoint"]["pausedSeconds"] > 0, "started again before the PC heard of the stop: it is stopped first all the same")
+        check(checkin(True)["endpoint"]["pausedSeconds"] == 0, "and starts again as soon as it says its player is closed")
         check(pause_code("/api/endpoints/nobody/pause", {"on": True}) == 404, "a PC that isn't set up can't be stopped")
         call("PUT", "/api/endpoints/quad-pc", {"player": "studio_monitor"})
         r = call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": []})
@@ -1072,6 +1110,11 @@ pp = subprocess.run([args.engine, "--pacer-self-test"], capture_output=True, tex
 print("".join("  " + line + "\n" for line in pp.stdout.splitlines()), end="", flush=True)
 check(pp.returncode == 0 and "all passed" in pp.stdout, "frames arriving unevenly are shown evenly, at the canvas's rate, a multiple and a fraction of it; a stream that stops, a canvas that stands still")
 
+print("an input is connected again by name when it may be on another stream:", flush=True)
+ww = subprocess.run([args.engine, "--source-watch-self-test"], capture_output=True, text=True, timeout=60)
+print("".join("  " + line + "\n" for line in ww.stdout.splitlines()), end="", flush=True)
+check(ww.returncode == 0 and "all passed" in ww.stdout, "when its signal drops, when discovery lists it at another address, when it goes silent; and a source that is fine is left alone")
+
 print("graphics cards slowed down by heat are noticed:", flush=True)
 tt = subprocess.run([args.engine, "--heat-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in tt.stdout.splitlines()), end="", flush=True)
@@ -1091,7 +1134,7 @@ with tempfile.TemporaryDirectory() as tmp:
     json.dump(layout, open(f"{tmp}/layouts/ci.json", "w"))
     log = open(os.path.join(args.out, "engine-retry.log"), "w")
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci", "--port", str(args.port)],
-                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
+                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_ROLLOUT_PROOF_S="1", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
     try:
         for _ in range(60):
             try:

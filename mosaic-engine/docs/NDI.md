@@ -55,7 +55,7 @@ expected, the fix stays inside `ndi_sdk.cpp`.
   per frame is unavoidable, and the design keeps it to exactly one.
 - **Timing:** `clock_video = false`, so the engine paces frames itself. Every
   output of a frame gets the same `timecode`, plus metadata
-  `<mosaic frame_id="N"/>` so tools can check frame alignment.
+  `<mosaic frame_id="N" output="Mosaic_Output_01"/>` so tools can check frame alignment.
 - **Receive:** one connection and one thread per stream, shared by every canvas and source that
   shows it. It calls `NDIlib_recv_capture_v3` with `NDIlib_recv_color_format_UYVY_BGRA`: streams
   without transparency arrive as UYVY (NDI's native format, no conversion on the CPU) and are
@@ -63,6 +63,13 @@ expected, the fix stays inside `ndi_sdk.cpp`.
   Only the newest frame is kept; each canvas's render thread uploads it into one of three rotating
   textures. When frames stop, the source shows "no signal (holding last frame)". The source's
   status has `inputFps`, `sentFps` (the sender's stated rate) and `framesDropped`.
+- **Reconnecting** (`io/source_watch.hpp`): left to itself, the NDI library goes back to the address a
+  stream had, even when another stream is there now, as happens when a program with several streams
+  starts again. So the engine drops the connection as soon as the signal does and makes it again by
+  name, and once more when discovery lists that name at another address. Until discovery has caught
+  up (about a second) the wrong stream can be seen. The same goes for an input's sound. The log says
+  `connecting again by name`, the history "came back at another network address", and the source's
+  status counts it in `moved`. A sender that keeps each stream on a port of its own avoids all this.
 
 ## Network setup on the media server
 

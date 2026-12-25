@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, wallBounds, type DownloadsInfo, type Layout, type Rect, type Source } from "./api";
+import { Icon } from "./Icons";
 import { NumberField, TextField } from "./Inspector";
 import { MediaSelect } from "./Settings";
 
@@ -42,7 +43,7 @@ function CaptureFields({ source, layout, onPatch }: { source: Source; layout: La
         </select>
       </label>
       {st && st.width > 0 && (
-        <small className="wide-note muted">
+        <small className="muted">
           {st.width}×{st.height} · {(st.inputFps ?? 0).toFixed(1)} fps
         </small>
       )}
@@ -51,8 +52,8 @@ function CaptureFields({ source, layout, onPatch }: { source: Source; layout: La
           Send as NDI stream
         </button>
       </div>
-      <small className="wide-note muted">A capture card can be open in one program at a time: close OBS first. Several canvases can show the same card.</small>
-      {note && <small className="wide-note">{note}</small>}
+      <small className="muted">A capture card can be open in one program at a time: close OBS first. Several canvases can show the same card.</small>
+      {note && <small>{note}</small>}
     </>
   );
 }
@@ -100,10 +101,10 @@ function YoutubeDownload({ onDone }: { onDone: (file: string) => void }) {
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   };
   return (
-    <div className="wide-note">
-      <label className="field wide">
-        <span>Or from a YouTube link</span>
-        <input placeholder="https://www.youtube.com/watch?v=…" value={url} disabled={busy} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url && !busy && start()} />
+    <>
+      <label className="field wide" title="The media server downloads the video, and this layer plays it">
+        <span>YouTube</span>
+        <input placeholder="Paste a link to download it" value={url} disabled={busy} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && url && !busy && start()} />
       </label>
       <div className="row buttons">
         <select value={quality} disabled={busy} onChange={(e) => setQuality(e.target.value as "best" | "compatible")} title="Best is the highest resolution YouTube has; above 1080p that is AV1 or VP9, which older GPUs decode on the CPU. Compatible is H.264 at up to 1080p, which every GPU decodes.">
@@ -127,7 +128,7 @@ function YoutubeDownload({ onDone }: { onDone: (file: string) => void }) {
       {info?.available === false && <small className="warn">{info.why}</small>}
       {error && <small className="warn">{error}</small>}
       {job?.state === "failed" && <small className="warn">{job.error}</small>}
-    </div>
+    </>
   );
 }
 
@@ -176,10 +177,12 @@ export function SourceInspector({
   return (
     <div className="inspector">
       <div className="inspector-head">
-        <h2>{source.name}</h2>
+        <h2>
+          <span>{source.name}</span>
+        </h2>
         <label className="toggle">
           <input type="checkbox" checked={source.enabled} onChange={(e) => onPatch({ enabled: e.target.checked })} />
-          enabled
+          Enabled
         </label>
       </div>
       <small className="muted">
@@ -220,19 +223,19 @@ export function SourceInspector({
             />
             <div className="row buttons">
               <button className={source.playing === false ? "primary" : ""} onClick={() => onPatch({ playing: source.playing === false })}>
-                {source.playing === false ? "▶ Play" : "❚❚ Pause"}
+                <Icon name={source.playing === false ? "play" : "pause"} size={14} /> {source.playing === false ? "Play" : "Pause"}
               </button>
               <button onClick={() => api.restartSource(source.id).catch(() => {})} title="From the first frame">
-                ⟲ Restart
+                <Icon name="restart" size={14} /> Restart
               </button>
             </div>
-            <label className="toggle wide-note">
+            <label className="toggle" title="Otherwise it stops on the last frame">
               <input type="checkbox" checked={source.loop !== false} onChange={(e) => onPatch({ loop: e.target.checked })} />
-              Loop (otherwise it stops on the last frame)
+              Loop
             </label>
             {source.status?.video && (
               <small
-                className={`wide-note ${source.status.video.decodeFps && source.status.video.decodeFps < source.status.video.fps * 0.9 ? "warn" : "muted"}`}
+                className={`${source.status.video.decodeFps && source.status.video.decodeFps < source.status.video.fps * 0.9 ? "warn" : "muted"}`}
                 title={source.status.video.decoder}
               >
                 {source.status.video.width}×{source.status.video.height} · {source.status.video.codec} · {source.status.video.fps.toFixed(2)} fps ·{" "}
@@ -248,8 +251,9 @@ export function SourceInspector({
       </div>
 
       <div className="group">
-        <h3>Opacity</h3>
-        <div className="slider wide-note">
+        <h3>Look</h3>
+        <label className="color-slider">
+          <span>Opacity</span>
           <input
             type="range"
             min={0}
@@ -257,15 +261,11 @@ export function SourceInspector({
             value={Math.round(source.opacity * 100)}
             onChange={(e) => onPatch({ opacity: +e.target.value / 100 })}
           />
-          <span>{Math.round(source.opacity * 100)}%</span>
-        </div>
-      </div>
-
-      <div className="group">
-        <h3>Title</h3>
-        <label className="toggle wide-note">
+          <output>{Math.round(source.opacity * 100)}%</output>
+        </label>
+        <label className="toggle" title="In the top-left corner of this layer">
           <input type="checkbox" checked={!!source.title} onChange={(e) => onPatch({ title: e.target.checked })} />
-          Show a name tag on the screens (top-left corner of this layer)
+          Name tag on the screens
         </label>
         {source.title && (
           <>
@@ -280,7 +280,7 @@ export function SourceInspector({
                 onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
               />
             </label>
-            <small className="muted wide-note">
+            <small className="muted">
               Empty shows "{source.name.split(" (")[0] || source.name}". Capital letters, numbers and simple punctuation only.
             </small>
           </>
@@ -288,8 +288,9 @@ export function SourceInspector({
       </div>
 
       <div className="group">
-        <label className="field wide">
-          <span>Belongs to group (saved in that group's presets)</span>
+        <h3>Position</h3>
+        <label className="field wide" title="A layer in a group is saved in that group's presets, and placed inside the group">
+          <span>In group</span>
           <select
             value={source.group ?? ""}
             onChange={(e) => {
@@ -306,19 +307,13 @@ export function SourceInspector({
             ))}
           </select>
         </label>
-      </div>
-
-      <div className="group">
-        <h3>Position {wall ? `in ${wall.name}` : "on canvas"}</h3>
-        <div className="row">
+        <div className="row quad">
           <NumberField label="X" value={source.rect.x} min={-100000} onCommit={rect("x")} />
           <NumberField label="Y" value={source.rect.y} min={-100000} onCommit={rect("y")} />
-        </div>
-        <div className="row">
           <NumberField label="W" value={source.rect.w} min={1} onCommit={rect("w")} />
           <NumberField label="H" value={source.rect.h} min={1} onCommit={rect("h")} />
         </div>
-        <div className="chips wide-note">
+        <div className="chips">
           {placements.map(([label, r]) => (
             <button key={label} onClick={() => onPatch({ rect: r })}>
               {label}
@@ -328,24 +323,22 @@ export function SourceInspector({
       </div>
 
       <div className="group">
-        <h3>Source crop</h3>
+        <h3 title="Shows only part of this source">Crop</h3>
         {cropped ? (
           <>
-            <div className="row">
+            <div className="row quad">
               <NumberField label="X" value={source.crop.x} onCommit={crop("x")} />
               <NumberField label="Y" value={source.crop.y} onCommit={crop("y")} />
-            </div>
-            <div className="row">
               <NumberField label="W" value={source.crop.w} min={1} onCommit={crop("w")} />
               <NumberField label="H" value={source.crop.h} min={1} onCommit={crop("h")} />
             </div>
-            <button className="wide-note" onClick={() => onPatch({ crop: { x: 0, y: 0, w: 0, h: 0 } })}>
+            <button onClick={() => onPatch({ crop: { x: 0, y: 0, w: 0, h: 0 } })}>
               Show the whole source
             </button>
           </>
         ) : (
           <button
-            className="wide-note"
+           
             onClick={() => onPatch({ crop: { x: 0, y: 0, w: natW || source.rect.w, h: natH || source.rect.h } })}
           >
             Crop the source…
@@ -355,8 +348,13 @@ export function SourceInspector({
 
       <div className="group">
         <h3>
-          Layer {layout.sources.length - index} of {layout.sources.length}
-          {index === layout.sources.length - 1 && layout.sources.length > 1 ? " (top)" : ""}
+          <span>
+            Layer{" "}
+            <small>
+              {layout.sources.length - index} of {layout.sources.length}
+              {index === layout.sources.length - 1 && layout.sources.length > 1 ? ", on top" : ""}
+            </small>
+          </span>
         </h3>
         <div className="row buttons">
           <button disabled={index >= layout.sources.length - 1} onClick={() => onReorder(layout.sources.length - 1)}>
@@ -374,11 +372,10 @@ export function SourceInspector({
             Send backward
           </button>
         </div>
+        <button className="danger" onClick={onDelete}>
+          <Icon name="trash" size={14} /> Remove source
+        </button>
       </div>
-
-      <button className="danger" onClick={onDelete}>
-        Remove source
-      </button>
     </div>
   );
 }

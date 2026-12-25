@@ -107,6 +107,9 @@ static std::unique_ptr<FrameInput> makeInput(const DisplayConfig& d, std::string
         s.stallLate = o.value("stallLate", s.stallLate);
         s.colour = o.value("colour", s.colour);
         s.quadrants = o.value("quadrants", s.quadrants);
+        s.as = o.value("as", s.as);
+        s.sends = o.value("sends", s.sends);
+        s.wrongConnects = o.value("wrongConnects", s.wrongConnects);
         return std::make_unique<SyntheticInput>(s);
     }
     if (d.stream == "identify") {
@@ -519,10 +522,14 @@ void Receiver::frame() {
     for (size_t i = 0; i < active_.displays.size(); ++i) {
         const auto& d = active_.displays[i];
         const auto& s = streams_[displayStream_[i]];
+        const auto which = s.input ? s.input->check() : StreamCheck::State{};
         displays.push_back({{"index", d.index},
                             {"label", d.label},
                             {"stream", d.stream},
                             {"status", s.input ? s.input->status() : s.error},
+                            {"wrongStream", which.wrong},  // the output arriving instead of this one ("" = the right one)
+                            {"reconnects", which.reconnects},
+                            {"gaveUp", which.gaveUp},
                             {"shownFrameId", s.shownId},
                             {"late", s.late},
                             {"framesShown", s.shown},

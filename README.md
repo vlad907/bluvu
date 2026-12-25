@@ -49,7 +49,7 @@ On the PC that runs the mosaic engine and doesn't drive displays itself, build t
 - registers the Task Scheduler task `MosaicEngine`, which starts the engine hidden at logon and
   restarts it if it exits or stops answering for 30 s (`mosaic-engine/run-engine.ps1`)
 - opens TCP 8090 and allows the engine's NDI streams in Windows Firewall
-- if this dashboard is installed on the same PC, turns off its *Run engine*, so the two don't both start one
+- if this dashboard is installed on the same PC, turns off its *Run it on this PC*, so the two don't both start one
 
 - waits for the network at boot (up to 2 minutes) before starting the engine, so NDI finds its streams
 
@@ -89,7 +89,7 @@ machine on the LAN.
   streams appear once at least one Studio Monitor is running.
 - If the Studio Monitor program can't be found, a yellow banner appears with a field to
   paste its full path. In File Explorer, Shift + right-click the .exe and choose *Copy as path*.
-- Pick an **NDI source** for each panel, then click **Apply to this panel** or
+- Pick an **NDI source** for each panel, then click **Apply** or
   **Save & apply all**. Applied choices are saved to `config.json` and restored on every boot.
   Until you save, each dropdown shows whatever the panel is playing right now.
 - **Full screen:** each panel is made borderless and always on top, and its window is sized
@@ -97,7 +97,7 @@ machine on the LAN.
   mostly on; after that it's remembered in `config.json` (`screen`). To change which panel
   goes on which screen, drag each Studio Monitor window onto the screen you want and click
   **Snap to screens**.
-- **Enforce mapping** lets the watchdog put the saved source back if someone changes it
+- **Keep screens on their saved source** lets the watchdog put the saved source back if someone changes it
   in Studio Monitor's own UI. Turn it off if you want to make manual changes.
 - **Restart monitors** kills all instances and relaunches them in order.
 
@@ -111,7 +111,7 @@ Open `http://localhost:8080/api/sources/raw` on the Mini PC. It shows the raw
 With several receiving PCs, set them all up in one place: the mosaic editor on the media server.
 
 1. On each receiving PC, install this dashboard as usual and enter the media server's
-   name or IP under **Engine PC** (Mosaic engine section), then click **Save**.
+   name or IP under **Media server** (right side), then click **Save**.
 2. The PC now checks in with the engine every 5 seconds. In the editor
    (`http://<media-server>:8090`) it appears under **Endpoints** as "not set up", with its screens.
    Click **Set up**.
@@ -158,7 +158,7 @@ source, volume and mute, from a control system: [mosaic-engine/docs/CONTROL_API.
 | `decorations` | `hw_accel: true` | Sent as the `decorations` object |
 | `layout_columns` | `2` | Dashboard grid. Use `4` for a 1×4 wall |
 | `panels` | ports 80–83 | Panel name, port, saved `ndi_source` (optional `display_device`, sent only if set) |
-| `mosaic` | `enabled: true`, `port: 8090` | Mosaic engine supervision. `exe_path` empty means `mosaic-engine\build\Release\mosaic_engine.exe`; `args` are extra command-line flags (for example `["--layout", "wall-2x2-4k"]`). If the engine isn't built, this does nothing. `host` is the PC running the engine when it isn't this one (name or IP; the dashboard's **Engine PC** field): this PC then runs no engine of its own, and **Show mosaic on panels** reads that engine's outputs. Its port 8090 must be open in that PC's firewall (`install.bat` there adds the rule) |
+| `mosaic` | `enabled: true`, `port: 8090` | Mosaic engine supervision. `exe_path` empty means `mosaic-engine\build\Release\mosaic_engine.exe`; `args` are extra command-line flags (for example `["--layout", "wall-2x2-4k"]`). If the engine isn't built, this does nothing. `host` is the PC running the engine when it isn't this one (name or IP; the dashboard's **Media server** field): this PC then runs no engine of its own, and **Show mosaic on panels** reads that engine's outputs. Its port 8090 must be open in that PC's firewall (`install.bat` there adds the rule) |
 
 Each apply reads the panel's current `/v1/configuration`, changes only these fields, and POSTs the whole object back:
 

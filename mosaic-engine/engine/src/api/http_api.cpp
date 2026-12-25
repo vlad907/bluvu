@@ -491,6 +491,10 @@ struct HttpApi::Impl {
     // hostKey. Saved (data/paused.json), so restarting the engine doesn't put the player back over
     // the desktop someone is working on. It ends by itself, so a wall is never left dark for good.
     std::map<std::string, double> pausedUntil;
+    // Asked to start again before the PC said its player was closed: it starts again once it has
+    // been. PCs only ask every few seconds, so a stop and start within that used to do nothing
+    // (Pour House, 2026-12-24: a player that needed the restart never got it).
+    std::set<std::string> startOnceStopped;
     double pausedLeft(const std::string& host) {
         std::lock_guard lock(checkinMutex);
         auto it = pausedUntil.find(hostKey(host));
@@ -716,6 +720,11 @@ struct HttpApi::Impl {
                     d["windowsLateMs"] = r.value("windowsLateMs", 0.0);
                     d["heldRefreshes"] = r.value("heldRefreshes", 0);
                     if (r.contains("timed")) d["timed"] = r["timed"];  // absent: a receiver older than this
+                    if (r.contains("wrongStream")) {
+                        d["wrongStream"] = r.value("wrongStream", "");
+                        d["reconnects"] = r.value("reconnects", 0);
+                        d["gaveUp"] = r.value("gaveUp", false);
+                    }
                 }
             d["ok"] = j["online"].get<bool>() && d.value("reachable", false) && d.contains("stream") &&
                       d.value("playing", "") == d.value("stream", "");
@@ -824,6 +833,7 @@ struct HttpApi::Impl {
                     if (in.value("w", 0) == 0 && s.value("width", 0) > 0) in["w"] = s.value("width", 0), in["h"] = s.value("height", 0);
                     in["fps"] = std::max(in.value("fps", 0.0), std::round(s.value("inputFps", 0.0) * 10) / 10);
                     in["dropped"] = in.value("dropped", int64_t{0}) + s.value("framesDropped", int64_t{0});
+                    in["moved"] = std::max(in.value("moved", int64_t{0}), s.value("moved", int64_t{0}));
                     // The count its rate is worked out from: one canvas's own receiver (the first that
                     // isn't idling), since each canvas counts from when it started.
                     if (!in.contains("from") && !e.value("idle", false) && s.contains("framesReceived")) {
@@ -859,6 +869,18 @@ struct HttpApi::Impl {
                     r["freezesTotal"] = rx.value("freezesTotal", 0);
                     r["gapsAbsorbed"] = rx.value("gapsAbsorbed", 0);
                     r["freezes"] = rx.value("freezes", json::array());
+                }
+                // What each screen should show and whether it does (history.cpp: the self-checks).
+                // Not while the PC is stopped for remote support or its screens show their numbers.
+                if (e.player == "mosaic" && pausedLeft(e.host) <= 0 && identifyLeft(e.host) <= 0) {
+                    json view = endpointView(*l, e, {});
+                    json shows = json::array();
+                    for (auto& d : view["displays"]) {
+                        if (!d.contains("ndiName") || d.value("blank", false) || !d.value("enabled", true)) continue;
+                        shows.push_back({{"index", d["index"]}, {"canvas", id}, {"output", d["output"]}, {"name", d.value("label", "")}, {"wrong", d.value("wrongStream", "")},
+                                         {"checked", d.contains("wrongStream")}, {"reconnects", d.value("reconnects", 0)}, {"playing", !d.value("playing", "").empty()}});
+                    }
+                    r["shows"] = shows;
                 }
                 if (online && gpu.is_object() && gpu.contains("tempC") && gpu["tempC"].is_number()) {
                     r["gpuTempC"] = gpu.value("tempC", 0.0);
@@ -964,6 +986,39 @@ struct HttpApi::Impl {
         char buf[17];
         std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
         return {{"available", ok}, {"version", ok ? std::string(buf) : ""}, {"files", files}};
+    }
+
+    // A new receiver goes to one PC at a time (Windows refused a rebuilt one on 2026-12-23 and
+    // twelve screens went black together). The next PC gets it once the one before has run it for
+    // a minute; if it couldn't, nobody else gets it. Until then a PC is told there is none, and
+    // keeps what it has. A PC with no receiver at all gets it straight away.
+    std::mutex rolloutMutex;
+    std::string rolloutVersion, rolloutHost;
+    double rolloutGoodSince = 0;
+    // How long a PC runs the new one before the next gets it (shorter in the tests).
+    const double rolloutProofSeconds = std::getenv("MOSAIC_ROLLOUT_PROOF_S") ? std::atof(std::getenv("MOSAIC_ROLLOUT_PROOF_S")) : 60;
+    json receiverPackageFor(const std::string& host, const json& body) {
+        json package = receiverPackage();
+        const std::string version = package.value("version", ""), has = body.value("receiverVersion", "");
+        if (!package.value("available", false) || has.empty()) return package;
+        std::lock_guard lock(rolloutMutex);
+        const double now = nowSeconds();
+        if (rolloutVersion != version) rolloutVersion = version, rolloutHost.clear(), rolloutGoodSince = 0;
+        if (rolloutHost == host) {
+            const json rx = body.value("receiver", json::object());
+            const bool good = has == version && rx.is_object() && rx.contains("displays") && rx.value("error", "").empty();
+            if (!good) rolloutGoodSince = 0;
+            else if (rolloutGoodSince <= 0) rolloutGoodSince = now;
+            else if (now - rolloutGoodSince >= rolloutProofSeconds) rolloutHost.clear(), rolloutGoodSince = 0;
+        }
+        if (has == version) return package;
+        if (rolloutHost.empty() && body.value("keepsOldReceiver", false)) {
+            rolloutHost = host;
+            rolloutGoodSince = 0;
+            std::cerr << "[receivers] handing the new receiver to " << host << " first\n";
+        }
+        if (rolloutHost == host) return package;
+        return {{"available", false}, {"version", ""}, {"files", json::array()}, {"waitingFor", rolloutHost}};
     }
 
     // Wraps a handler so malformed JSON and unexpected errors become 400/500 replies.
@@ -1658,8 +1713,14 @@ struct HttpApi::Impl {
                         auto it = checkins.find(hostKey(e.host));
                         if (on && (it == checkins.end() || !it->second.value("canPause", false)))
                             return sendError(res, 409, name + (it == checkins.end() ? " hasn't checked in since the engine started, so it can't be stopped from here" : " can't be stopped from here yet: update that PC first"));
-                        if (on) pausedUntil[hostKey(e.host)] = nowSeconds() + 60.0 * minutes;
-                        else pausedUntil.erase(hostKey(e.host));
+                        const std::string key = hostKey(e.host);
+                        startOnceStopped.erase(key);
+                        auto p = pausedUntil.find(key);
+                        const bool stopping = p != pausedUntil.end() && p->second > nowSeconds() && it != checkins.end() && !it->second.value("paused", false) &&
+                                              nowSeconds() - it->second.value("time", 0.0) < kEndpointOnlineSeconds;
+                        if (on) pausedUntil[key] = nowSeconds() + 60.0 * minutes;
+                        else if (stopping) p->second = std::min(p->second, nowSeconds() + 20), startOnceStopped.insert(key);
+                        else pausedUntil.erase(key);
                         savePaused();
                     }
                     history.event("receiver", name, on ? name + " stopped for remote support, for " + std::to_string(static_cast<int>(std::round(minutes))) + " min at most" : name + " started again after remote support", nowSeconds());
@@ -1724,7 +1785,12 @@ struct HttpApi::Impl {
             {
                 std::lock_guard lock(checkinMutex);
                 checkins[hostKey(host)] = body;
+                if (body.value("paused", false) && startOnceStopped.erase(hostKey(host))) {
+                    pausedUntil.erase(hostKey(host));
+                    savePaused();
+                }
             }
+            const json package = receiverPackageFor(hostKey(host), body);
             // The PC belongs to the first canvas whose layout lists it (receiver groups per canvas).
             auto running = store.running();
             for (auto& l : running)
@@ -1733,11 +1799,11 @@ struct HttpApi::Impl {
                         return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}, {"pausedSeconds", pausedLeft(e.host)}}},
                                               {"layout", l->id},
                                               {"engineHost", machine},
-                                              {"receiverPackage", receiverPackage()},
+                                              {"receiverPackage", package},
                                               {"update", updateForEndpoints()},
                                               {"displays", endpointDisplays(*l, e, eng().discoveredNdiSources())}});
             sendJson(res, {{"endpoint", nullptr}, {"layout", running.front()->id}, {"engineHost", machine}, {"displays", json::array()},
-                           {"receiverPackage", receiverPackage()}, {"update", updateForEndpoints()}});
+                           {"receiverPackage", package}, {"update", updateForEndpoints()}});
         }));
 
         // ---- updates: the media server (git pull + rebuild, update.ps1) and every receiving PC ----

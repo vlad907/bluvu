@@ -94,6 +94,7 @@ set(ENGINE_SOURCES
   engine/src/core/downloads.cpp
   engine/src/core/history_selftest.cpp
   engine/src/io/frame_pacer_selftest.cpp
+  engine/src/io/source_watch_selftest.cpp
   engine/src/io/capture.cpp
 )
 if(MOSAIC_HAVE_NDI)

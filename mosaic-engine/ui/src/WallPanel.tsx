@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { dialog, toast } from "./Dialogs";
 import { api, type GpuInfo, type Layout, type Wall } from "./api";
 import { GroupContent } from "./GroupContent";
+import { Icon } from "./Icons";
 import { NumberField } from "./Inspector";
 
 const PANELS: [string, number, number][] = [
@@ -98,7 +99,7 @@ function GroupMonitors({ layout, wall, onChanged, onError }: { layout: Layout; w
             ? `This canvas's GPU has ${monitors.length} monitor(s): ${monitors.map((m) => `${label(m.name)} ${m.width}×${m.height}`).join(", ")}.`
             : "No monitors on this canvas's GPU (or this isn't Windows)."}
       </small>
-      <div className="row buttons">
+      <div className="row-buttons">
         <button disabled={!monitors.length} onClick={() => assign(true)} title="Row by row, to the monitors left to right, top to bottom">
           Send to monitors in order
         </button>
@@ -164,8 +165,12 @@ export function WallPanel({
   const head = (
     <>
       <div className="inspector-head">
-        <h2>{wall ? wall.name : "New group"}</h2>
-        <button onClick={onClose}>Close</button>
+        <h2>
+          <span>{wall ? wall.name : "New group"}</span>
+        </h2>
+        <button className="icon-btn" title="Close" aria-label="Close" onClick={onClose}>
+          <Icon name="close" size={15} />
+        </button>
       </div>
       {wall && (
         <div className="seg">
@@ -201,7 +206,7 @@ export function WallPanel({
         <div className="group">
           <h3>A stream of another shape</h3>
           <label className="field wide">
-            <span>Goes on the screen</span>
+            <span>Is shown</span>
             <select
               value={wall.fit ?? "fill"}
               onChange={(e) =>
@@ -236,7 +241,7 @@ export function WallPanel({
       {!wall && (
         <div className="group">
           <h3>Start from</h3>
-          <div className="presets wide-note">
+          <div className="presets">
             {PRESETS.map(([label, name, cols, rows, outputWidth, outputHeight]) => (
               <button
                 key={label}
@@ -287,7 +292,8 @@ export function WallPanel({
         <div className="seg">
           {([0, 90, 180, 270] as const).map((r) => (
             <button key={r} className={w.rotation === r ? "on" : ""} onClick={() => set({ rotation: r })} title={r === 90 || r === 270 ? "portrait" : "landscape"}>
-              {r === 0 ? "Landscape" : r === 90 ? "Portrait ↻" : r === 180 ? "180°" : "Portrait ↺"}
+              {r === 0 ? "Landscape" : r === 180 ? "180°" : "Portrait"}
+              {(r === 90 || r === 270) && <Icon name={r === 90 ? "cw" : "ccw"} size={12} />}
             </button>
           ))}
         </div>
@@ -304,24 +310,24 @@ export function WallPanel({
         </div>
         {unit === "px" ? (
           <div className="row">
-            <NumberField label="Horizontal gap (px)" value={w.gapX} onCommit={(gapX) => set({ gapX })} />
-            <NumberField label="Vertical gap (px)" value={w.gapY} onCommit={(gapY) => set({ gapY })} />
+            <NumberField label="Across (px)" value={w.gapX} onCommit={(gapX) => set({ gapX })} />
+            <NumberField label="Down (px)" value={w.gapY} onCommit={(gapY) => set({ gapY })} />
           </div>
         ) : (
           <>
-            <label className="field wide">
+            <label className="field stack">
               <span>Picture width, long side (mm)</span>
               <input type="number" value={imageMm} onChange={(e) => setImageMm(+e.target.value)} />
             </label>
-            <label className="field">
+            <label className="field stack">
               <span>Gap between pictures, side by side (mm)</span>
               <input type="number" step="0.1" value={gapMm.x} onChange={(e) => setGapMm({ ...gapMm, x: +e.target.value })} />
             </label>
-            <label className="field">
+            <label className="field stack">
               <span>Gap, above / below (mm)</span>
               <input type="number" step="0.1" value={gapMm.y} onChange={(e) => setGapMm({ ...gapMm, y: +e.target.value })} />
             </label>
-            <small className="wide-note muted">
+            <small className="muted">
               = {gapX} px × {gapY} px. Measure from the edge of one picture to the edge of the next (both bezels).
             </small>
           </>
@@ -332,16 +338,19 @@ export function WallPanel({
         <h3>Placement</h3>
         <NumberField label="Left (px)" value={w.x} onCommit={(x) => set({ x })} />
         <NumberField label="Top (px)" value={w.y} onCommit={(y) => set({ y })} />
-        <label className="toggle wide-note">
+        <label className="toggle">
           <input type="checkbox" checked={w.fitCanvas} onChange={(e) => set({ fitCanvas: e.target.checked })} />
           Resize the canvas to fit all groups
         </label>
-        <div className="seg">
-          {(["uyvy", "bgra"] as const).map((f) => (
-            <button key={f} className={w.pixelFormat === f ? "on" : ""} onClick={() => set({ pixelFormat: f })}>
-              {f === "uyvy" ? "UYVY 4:2:2" : "BGRA"}
-            </button>
-          ))}
+        <div className="field wide">
+          <span>Wire format</span>
+          <div className="seg">
+            {(["uyvy", "bgra"] as const).map((f) => (
+              <button key={f} className={w.pixelFormat === f ? "on" : ""} onClick={() => set({ pixelFormat: f })}>
+                {f === "uyvy" ? "UYVY 4:2:2" : "BGRA"}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -372,7 +381,7 @@ export function WallPanel({
         {wall ? "Update group" : "Create group"} ({count} output{count === 1 ? "" : "s"})
       </button>
       {wall && (
-        <div className="row buttons">
+        <div className="row-buttons">
           <button onClick={() => onRemove(false)} title="Keeps the outputs as standalone outputs, forgets the group">
             Ungroup
           </button>
