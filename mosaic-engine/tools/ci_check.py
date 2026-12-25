@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Downloads from a YouTube link are done by yt-dlp; here a stand-in that prints what it prints
     # and writes a file where it would (tools/fake_ytdlp.py), so nothing is fetched from anywhere.
     quote = (lambda s: f'"{s}"') if os.name == "nt" else (lambda s: "'" + s + "'")
-    fake_env = dict(os.environ, MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
+    fake_env = dict(os.environ, MOSAIC_ROLLOUT_PROOF_S="1", MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci",
                              "--port", str(args.port), "--ui", os.path.join(root, "ui", "dist")], stderr=log, stdout=log, env=fake_env)
     try:
@@ -739,6 +739,29 @@ with tempfile.TemporaryDirectory() as tmp:
         report("", own)
         check(shown()["ok"] is True, "back on its own stream, it reads as playing")
 
+        print("a new receiver goes to one PC at a time:", flush=True)
+        newest = json.loads(get("/api/receiver/package")[1])["version"]
+
+        def gets(host, has, **more):
+            r = call("POST", "/api/endpoints/checkin", dict({"host": host, "screens": [], "panels": [], "receiverVersion": has, "receiver": {"displays": []}}, **more))
+            return r["receiverPackage"]["available"]
+
+        if newest:
+            check(gets("no-player", "") is True, "a PC with none gets it straight away")
+            check(gets("old-dashboard", "old") is False, "a PC that couldn't go back to its old one isn't given a new one")
+            check(gets("pc-a", "old", keepsOldReceiver=True) is True, "the first PC gets it")
+            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "the second waits")
+            gets("pc-a", "old", keepsOldReceiver=True, receiverUpdate="the new player doesn't start on this PC")
+            time.sleep(1.2)
+            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "still, when the first couldn't run it")
+            gets("pc-a", newest, keepsOldReceiver=True)
+            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "and until the first has run it a while")
+            time.sleep(1.2)
+            gets("pc-a", newest, keepsOldReceiver=True)
+            check(gets("pc-b", "old", keepsOldReceiver=True) is True, "then it's the second one's turn")
+        else:
+            print("  (no receiver built beside the engine: skipped)")
+
         print("switching one screen of a PC off (black), the PC stays on:", flush=True)
         e = call("POST", "/api/endpoints/wall-pc/displays/2/blank", {"on": True})
         check([d.get("blank", False) for d in e["displays"]] == [False, True], "screen 2 is marked off, screen 1 is not")
@@ -1044,7 +1067,7 @@ with tempfile.TemporaryDirectory() as tmp:
     json.dump(layout, open(f"{tmp}/layouts/ci.json", "w"))
     log = open(os.path.join(args.out, "engine-retry.log"), "w")
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci", "--port", str(args.port)],
-                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
+                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_ROLLOUT_PROOF_S="1", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
     try:
         for _ in range(60):
             try:

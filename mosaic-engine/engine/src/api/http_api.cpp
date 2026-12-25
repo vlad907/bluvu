@@ -947,6 +947,39 @@ struct HttpApi::Impl {
         return {{"available", ok}, {"version", ok ? std::string(buf) : ""}, {"files", files}};
     }
 
+    // A new receiver goes to one PC at a time (Windows refused a rebuilt one on 2026-12-23 and
+    // twelve screens went black together). The next PC gets it once the one before has run it for
+    // a minute; if it couldn't, nobody else gets it. Until then a PC is told there is none, and
+    // keeps what it has. A PC with no receiver at all gets it straight away.
+    std::mutex rolloutMutex;
+    std::string rolloutVersion, rolloutHost;
+    double rolloutGoodSince = 0;
+    // How long a PC runs the new one before the next gets it (shorter in the tests).
+    const double rolloutProofSeconds = std::getenv("MOSAIC_ROLLOUT_PROOF_S") ? std::atof(std::getenv("MOSAIC_ROLLOUT_PROOF_S")) : 60;
+    json receiverPackageFor(const std::string& host, const json& body) {
+        json package = receiverPackage();
+        const std::string version = package.value("version", ""), has = body.value("receiverVersion", "");
+        if (!package.value("available", false) || has.empty()) return package;
+        std::lock_guard lock(rolloutMutex);
+        const double now = nowSeconds();
+        if (rolloutVersion != version) rolloutVersion = version, rolloutHost.clear(), rolloutGoodSince = 0;
+        if (rolloutHost == host) {
+            const json rx = body.value("receiver", json::object());
+            const bool good = has == version && rx.is_object() && rx.contains("displays") && rx.value("error", "").empty();
+            if (!good) rolloutGoodSince = 0;
+            else if (rolloutGoodSince <= 0) rolloutGoodSince = now;
+            else if (now - rolloutGoodSince >= rolloutProofSeconds) rolloutHost.clear(), rolloutGoodSince = 0;
+        }
+        if (has == version) return package;
+        if (rolloutHost.empty() && body.value("keepsOldReceiver", false)) {
+            rolloutHost = host;
+            rolloutGoodSince = 0;
+            std::cerr << "[receivers] handing the new receiver to " << host << " first\n";
+        }
+        if (rolloutHost == host) return package;
+        return {{"available", false}, {"version", ""}, {"files", json::array()}, {"waitingFor", rolloutHost}};
+    }
+
     // Wraps a handler so malformed JSON and unexpected errors become 400/500 replies.
     template <class F>
     auto guard(F f) {
@@ -1706,6 +1739,7 @@ struct HttpApi::Impl {
                 std::lock_guard lock(checkinMutex);
                 checkins[hostKey(host)] = body;
             }
+            const json package = receiverPackageFor(hostKey(host), body);
             // The PC belongs to the first canvas whose layout lists it (receiver groups per canvas).
             auto running = store.running();
             for (auto& l : running)
@@ -1714,11 +1748,11 @@ struct HttpApi::Impl {
                         return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}, {"pausedSeconds", pausedLeft(e.host)}}},
                                               {"layout", l->id},
                                               {"engineHost", machine},
-                                              {"receiverPackage", receiverPackage()},
+                                              {"receiverPackage", package},
                                               {"update", updateForEndpoints()},
                                               {"displays", endpointDisplays(*l, e, eng().discoveredNdiSources())}});
             sendJson(res, {{"endpoint", nullptr}, {"layout", running.front()->id}, {"engineHost", machine}, {"displays", json::array()},
-                           {"receiverPackage", receiverPackage()}, {"update", updateForEndpoints()}});
+                           {"receiverPackage", package}, {"update", updateForEndpoints()}});
         }));
 
         // ---- updates: the media server (git pull + rebuild, update.ps1) and every receiving PC ----

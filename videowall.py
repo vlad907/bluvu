@@ -978,20 +978,27 @@ RECEIVER_DIR = MOSAIC_DIR / ("build/Release" if IS_WINDOWS else "build")
 def update_receiver(package):
     """Keeps this PC's Mosaic Receiver the same as the one the engine hands out: downloads it
     when the version differs, swaps it in and lets the receiver restart. True when this PC has
-    a receiver it can run (old or new)."""
+    a receiver it can run (old or new). Windows may refuse to run a newly built program (it did on
+    three PCs on 2026-12-23, and their screens went black), so the new one is started once, beside
+    the old one, before the old one is touched; and the old one is kept, and put back when the
+    new one doesn't come up (check_new_receiver)."""
     have = find_receiver_exe() is not None
     if not package or not package.get("available"):
         return have
     if package.get("version") == cfg("receiver_version") and have:
         return True
+    if have and package.get("version") == cfg("receiver_refused"):
+        return True  # it doesn't run on this PC: stay with the old one until there's another
     if time.time() - receiver_state["update_failed"] < 60:
         return have  # after a failed attempt, wait a minute
     receiver_state["update_failed"] = time.time()  # cleared below when it works
-    RECEIVER_DIR.mkdir(parents=True, exist_ok=True)
+    trial = RECEIVER_DIR / "new"
+    shutil.rmtree(trial, ignore_errors=True)
+    trial.mkdir(parents=True, exist_ok=True)
     downloaded = []
     try:
         for f in package.get("files") or []:
-            tmp = RECEIVER_DIR / (f["name"] + ".download")
+            tmp = trial / f["name"]
             with urllib.request.urlopen(mosaic_url("/api/receiver/files/" + f["name"]), timeout=120) as r, open(tmp, "wb") as out:
                 shutil.copyfileobj(r, out, 1 << 20)
             downloaded.append(tmp)
@@ -1003,15 +1010,23 @@ def update_receiver(package):
         for tmp in downloaded:
             tmp.unlink(missing_ok=True)
         return have
+    refusal = try_receiver(trial)
+    if refusal:
+        refuse_receiver(package["version"], "the new player doesn't start on this PC (%s)%s" % (refusal, "; it keeps the old one" if have else ""))
+        shutil.rmtree(trial, ignore_errors=True)
+        return have
     # The running receiver keeps its files locked (Windows): stop it, swap, and it's started again.
     was_running = receiver_call("GET", "/health") is not None
     if was_running:
         stop_receiver()
         time.sleep(1)
     try:
+        if have:
+            keep_old_receiver([tmp.name for tmp in downloaded])
         for tmp in downloaded:
-            os.replace(tmp, tmp.with_suffix(""))
+            os.replace(tmp, RECEIVER_DIR / tmp.name)
     except OSError as exc:
+        restore_old_receiver()
         endpoint_state["receiver_update"] = "couldn't replace the receiver files: %s" % exc
         log.error("Mosaic Receiver update: %s", endpoint_state["receiver_update"])
         return find_receiver_exe() is not None
@@ -1019,12 +1034,86 @@ def update_receiver(package):
     if exe and not IS_WINDOWS:
         os.chmod(exe, 0o755)
     with config_lock:
+        config["receiver_before"] = config.get("receiver_version") or ""
         config["receiver_version"] = package["version"]
+        config["receiver_refused"] = ""
     save_config()
+    receiver_state["unproven"] = time.time() if have else 0.0
+    shutil.rmtree(trial, ignore_errors=True)
     endpoint_state["receiver_update"] = ""
     receiver_state["update_failed"] = 0.0
     log.info("Mosaic Receiver %s from the mosaic engine (version %s)", "updated" if have else "installed", package["version"][:8])
     return True
+
+
+def try_receiver(folder):
+    """Starts the program in `folder` just to see that Windows lets it run (it prints its usage and
+    ends). "" when it does, else why not."""
+    exe = folder / ("mosaic_receiver.exe" if IS_WINDOWS else "mosaic_receiver")
+    try:
+        if not IS_WINDOWS:
+            os.chmod(exe, 0o755)
+        code = subprocess.run([str(exe), "--help"], cwd=str(folder), stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
+                              creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0).returncode
+    except subprocess.TimeoutExpired:
+        return "it didn't answer within 30 seconds"
+    except OSError as exc:
+        return str(exc)
+    return "" if code == 0 else "it ended with code %d" % code
+
+
+def refuse_receiver(version, why):
+    with config_lock:
+        config["receiver_refused"] = version
+    save_config()
+    receiver_state["update_failed"] = 0.0
+    endpoint_state["receiver_update"] = why
+    log.error("Mosaic Receiver update: %s", why)
+
+
+def keep_old_receiver(names):
+    old = RECEIVER_DIR / "old"
+    shutil.rmtree(old, ignore_errors=True)
+    old.mkdir(parents=True)
+    for name in names:
+        if (RECEIVER_DIR / name).is_file():
+            shutil.copy2(RECEIVER_DIR / name, old / name)
+
+
+def restore_old_receiver():
+    """Puts the kept receiver back. True when there was one."""
+    old = RECEIVER_DIR / "old"
+    if not old.is_dir():
+        return False
+    try:
+        for f in old.iterdir():
+            shutil.copy2(f, RECEIVER_DIR / f.name)
+    except OSError as exc:
+        log.error("Couldn't put the old Mosaic Receiver back: %s", exc)
+        return False
+    return True
+
+
+def check_new_receiver():
+    """After an update: the new receiver has to answer within 45 s, or the old one comes back."""
+    since = receiver_state.get("unproven") or 0.0
+    if not since or paused_seconds():
+        return
+    if receiver_call("GET", "/health") is not None:
+        receiver_state["unproven"] = 0.0
+        return
+    if time.time() - since < 45:
+        return
+    receiver_state["unproven"] = 0.0
+    stop_receiver()
+    time.sleep(1)
+    if not restore_old_receiver():
+        return
+    refused = cfg("receiver_version")
+    with config_lock:
+        config["receiver_version"] = config.get("receiver_before") or ""
+    refuse_receiver(refused, "the new player didn't come up; the old one is back")
+    receiver_state["last_start"] = 0
 
 
 def find_receiver_exe():
@@ -1531,6 +1620,7 @@ def endpoint_checkin():
     body = {"host": socket.gethostname(), "version": "videowall/1", "dashboardPort": int(cfg("dashboard_port")),
             "screens": [dict(d, edid={k: v for k, v in d["edid"].items() if k not in ("hex", "timings")}) if d.get("edid") else d for d in screens],  # the whole EDID is at /api/displays
             "player": cfg("player") or "studio_monitor", "diagnostics": diagnostics_summary(),
+            "keepsOldReceiver": True,  # it can go back to the old player: the engine only hands a new one to such a PC
             "receiverVersion": cfg("receiver_version") or "", "receiverUpdate": endpoint_state.get("receiver_update") or "",
             "appVersion": app_version(), "update": cfg("update_result") or {},
             "canPause": receiver_mode() or processes_managed(), "paused": bool(paused_seconds()) and players_stopped()}
@@ -1669,6 +1759,7 @@ def watchdog_tick():
         hold_players()
         return
     if receiver_mode():
+        check_new_receiver()
         sync_receiver()  # restarts it if it stopped, and gives it its displays again
         return
     expected = panels()
