@@ -1,17 +1,20 @@
 // The celebration: a touchdown (or a goal, or any word) across every screen at once.
 //
-// Slashes of the team's colour and a burning football cross the whole canvas; as they pass a
-// screen the word lands on it over the live picture, confetti falls, and a second sweep clears it.
+// Night falls on every screen and stadium lights strike from one end of the room to the other; the
+// word goes by in metal letters as tall as the whole canvas; a football flies through, and as it
+// passes a screen the word lands there in sparks and smoke of the team's colour.
 //
-// It is drawn from a handful of small pictures with the renderer's ordinary textured draw, so it
-// needs no shader of its own. The pictures are made once, on the thread that asks for it, and
-// shared by every canvas; all canvases start at the same moment.
+// It is made of pictures drawn beforehand (engine/assets/touchdown.pack), put together with the
+// renderer's ordinary textured draw, so it needs no shader of its own. They are read once, on the
+// thread that asks for it, and shared by every canvas; all canvases start at the same moment. The
+// night is solid, so while it lasts the canvas's own sources needn't be drawn.
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/layout.hpp"
@@ -29,19 +32,30 @@ struct CelebrationRequest {
     std::string word = "TOUCHDOWN";
     std::string name;                                // the team, under the word ("" = none)
     std::array<float, 3> color{1.f, 0.69f, 0.f};     // the team's colour
-    bool ball = true;                                // a football flies across
+    bool ball = true;                                // a football flies through
     bool toRight = true;                             // which way it crosses
-    double seconds = 6.5;                            // how long it lasts
+    double seconds = 7.5;                            // how long it lasts
     double holdAt = -1;                              // checks: stands still at this second until cleared
     std::string logo;                                // a PNG or JPEG file's bytes ("" = none)
+};
+
+// What depends on the word: "TOUCHDOWN" and "GOAL" are drawn beforehand, others plainly on the spot.
+struct CelebrationArt {
+    std::vector<std::vector<Picture>> word;  // lit from left to right; of each the largest first, then halves
+    std::vector<Picture> letters;            // for the giant letters: their faces, and their edges (white, to be tinted); or none
+};
+// What is the same every time.
+struct CelebrationScene {
+    Picture night, lamp, glow;
+    std::vector<Picture> ball, sparks, smoke;  // a turn; one fountain; two banks
 };
 
 struct Celebration {
     CelebrationRequest request;
     Clock::time_point start;
-    std::vector<Picture> card;  // logo, word and name; largest first, each half the one before
-    float wordTop = 0;          // where the word begins on the card, as a share of its height (the logo is above)
-    Picture ball;
+    std::shared_ptr<const CelebrationArt> art;
+    std::shared_ptr<const CelebrationScene> scene;
+    Picture name, emblem;  // the team's; empty without one
 
     // Seconds into it (negative: not begun yet), and whether it is over.
     double at(Clock::time_point now) const;
@@ -63,22 +77,35 @@ std::vector<CelebrationScreen> celebrationScreens(const Layout& layout);
 class CelebrationPainter {
 public:
     explicit CelebrationPainter(Renderer& r) : r_(r) {}
-    // Copies the pictures to the GPU (outside a pass). Nothing to do if they are there.
+    // Takes up a celebration; load() then copies its pictures to the GPU, about `most` bytes at a
+    // time (outside a pass), so that no frame waits for all of them.
     void prepare(std::shared_ptr<const Celebration> c);
+    void load(size_t most);
     void release();
+    // Whether every screen is hidden from what lies under the celebration.
+    bool covers(double t) const;
     // Inside a pass on a target of targetW x targetH pixels that shows `region` of the canvas.
     void draw(double t, int canvasW, int canvasH, const Rect& region, int targetW, int targetH, const std::vector<CelebrationScreen>& screens);
 
 private:
-    // Centre, size and clockwise angle in canvas pixels; `tint` multiplies the picture's colours;
-    // `top`: how much of the picture to leave out at its top (a share of its height).
-    void sprite(TexId tex, float cx, float cy, float w, float h, float angle, const std::array<float, 3>& tint, float opacity, bool mirrored = false, float top = 0);
-    void block(float cx, float cy, float w, float h, const std::array<float, 3>& color, float opacity);
+    struct Part {  // of a picture, in shares of it; `solid`: it hides what it is drawn on
+        float x = 0, y = 0, w = 1, h = 1;
+        bool solid = false;
+    };
+    // Centre, size and clockwise angle in canvas pixels; `tint` multiplies the picture's colours.
+    void sprite(TexId tex, float cx, float cy, float w, float h, float angle, const std::array<float, 3>& tint, float opacity, const Part& part);
+    void sprite(TexId tex, float cx, float cy, float w, float h, float angle, const std::array<float, 3>& tint, float opacity) { sprite(tex, cx, cy, w, h, angle, tint, opacity, Part{}); }
+    void on(const CelebrationScreen& s, TexId tex, float x, float y, float w, float h, const std::array<float, 3>& tint, float opacity, Part part);
+    void on(const CelebrationScreen& s, TexId tex, float x, float y, float w, float h, const std::array<float, 3>& tint, float opacity) { on(s, tex, x, y, w, h, tint, opacity, Part{}); }
+    float script(double seconds) const;
 
     Renderer& r_;
     std::shared_ptr<const Celebration> c_;
-    std::vector<TexId> card_;
-    TexId ball_ = 0, plain_ = 0, piece_ = 0, wedge_ = 0;
+    std::vector<std::pair<const Picture*, TexId*>> waiting_;  // every picture and where its texture goes
+    size_t next_ = 0;                                         // the first not on the GPU yet
+    TexId night_ = 0, lamp_ = 0, glow_ = 0, name_ = 0, emblem_ = 0;
+    std::vector<TexId> letters_, ball_, smoke_, sparks_;
+    std::vector<std::vector<TexId>> word_;
     float rx_ = 0, ry_ = 0, sx_ = 1, sy_ = 1;  // the region drawn, and target pixels per canvas pixel
     float tw_ = 0, th_ = 0;
 };

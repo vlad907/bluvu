@@ -1927,10 +1927,10 @@ struct HttpApi::Impl {
                 return sendJson(res, st);
             }
             std::string error;
-            // A moment ahead, so that every canvas has the pictures and they begin on the same tick.
+            // A moment ahead, so that every canvas has most of the pictures and they begin on the same tick.
             auto next = makeCelebration(q, now, error);
             if (!next) return sendError(res, 400, "logo: " + error);
-            const auto start = std::max(now + std::chrono::milliseconds(wait), Clock::now() + std::chrono::milliseconds(120));
+            const auto start = std::max(now + std::chrono::milliseconds(wait), Clock::now() + std::chrono::milliseconds(300));
             std::const_pointer_cast<Celebration>(next)->start = start;
             int screens = 0, playing = 0;
             for (auto& [id, run] : canvases.all()) {

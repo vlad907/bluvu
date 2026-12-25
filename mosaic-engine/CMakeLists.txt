@@ -111,10 +111,10 @@ else()
   message(FATAL_ERROR "Only Windows (Direct3D 11) and macOS (Metal) backends are implemented.")
 endif()
 
-# The celebration's font and football, built into the engine as byte arrays.
+# The celebration's font and pictures, built into the engine as arrays.
 set(_assets "${CMAKE_CURRENT_BINARY_DIR}/generated/celebration_assets.hpp")
 set(_assets_text "#pragma once\nnamespace mosaic::assets {\n")
-foreach(_a "kFont=Anton.ttf" "kFootball=football.png")
+foreach(_a "kFont=Anton.ttf")
   string(REPLACE "=" ";" _a "${_a}")
   list(GET _a 0 _name)
   list(GET _a 1 _file)
@@ -123,6 +123,11 @@ foreach(_a "kFont=Anton.ttf" "kFootball=football.png")
   string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _hex "${_hex}")
   string(APPEND _assets_text "inline constexpr unsigned char ${_name}[] = {${_hex}};\n")
 endforeach()
+# The celebration's pictures, eight bytes to a number: a list of single bytes would take MSVC minutes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/assets/touchdown.pack")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/engine/assets/touchdown.pack" _hex HEX)
+string(REGEX REPLACE "(..)(..)(..)(..)(..)(..)(..)(..)" "0x\\8\\7\\6\\5\\4\\3\\2\\1,\n" _hex "${_hex}")
+string(APPEND _assets_text "inline constexpr unsigned long long kTouchdown[] = {${_hex}};\n")
 file(CONFIGURE OUTPUT "${_assets}" CONTENT "${_assets_text}}  // namespace mosaic::assets\n" @ONLY)
 
 add_executable(mosaic_engine ${ENGINE_SOURCES})

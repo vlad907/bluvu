@@ -723,7 +723,9 @@ void Engine::drawTitle(const SourceConfig& sc, const SourceState& s) {
 // Canvas: needed sources in order, each blended over the ones before it.
 void Engine::renderCanvas(const Layout& layout, const std::set<std::string>& needed, Clock::time_point tick) {
     renderer_.beginPass(canvas_, layout.canvas.background.data());
+    const bool hidden = celebration_ && celebrationPainter_.covers(celebration_->at(tick));
     for (auto& sc : layout.sources) {
+        if (hidden) break;
         if (!needed.count(sc.id) || !sc.enabled || sc.opacity <= 0.f) continue;
         auto it = sources_.find(sc.id);
         if (it == sources_.end()) continue;
@@ -830,6 +832,7 @@ bool Engine::updateCelebration(const Layout& layout, Clock::time_point tick) {
         // Copied to the GPU before it begins (it is asked for a moment ahead).
         if (celebration_) celebrationPainter_.prepare(celebration_);
     }
+    if (celebration_) celebrationPainter_.load(12 << 20);
     if (!celebration_ || celebration_->at(tick) < 0) return false;
     celebrationScreens_ = celebrationScreens(layout);
     return true;

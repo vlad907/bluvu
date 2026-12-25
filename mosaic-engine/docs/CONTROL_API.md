@@ -276,13 +276,15 @@ over the whole canvas in the editor (a test pattern, for example): switch that o
 
 ### Celebration: `POST /api/celebrate`
 
-A touchdown across every screen: slashes of the team's colour and a football cross each canvas, the
-word lands on every screen over the live picture, confetti falls, and after about 6 seconds it clears.
+A touchdown across every screen: it turns to night, stadium lights strike from one end of the room to
+the other, the word slides past in metal letters as tall as the canvas, and a football flies through;
+where it passes, the word lands on the screen in sparks and smoke of the team's colour. After 7.5
+seconds the picture is back. `TOUCHDOWN` and `GOAL` are drawn in steel; any other word is set plainly.
 It plays on all canvases at the same moment, so `?canvas=` makes no difference. Every field is optional:
 
 ```json
 {"word": "TOUCHDOWN", "name": "CHIEFS", "color": "#e31837", "logo": "<base64 PNG or JPEG, up to 2 MB>",
- "ball": true, "direction": "right", "seconds": 6.5, "startInMs": 0, "canvases": ["canvas-1"]}
+ "ball": true, "direction": "right", "seconds": 7.5, "startInMs": 0, "canvases": ["canvas-1"]}
 ```
 
 `word` is at most 16 characters and `name` 32. `canvases` limits it to some of them. The answer says

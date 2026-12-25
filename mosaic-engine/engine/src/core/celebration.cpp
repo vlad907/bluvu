@@ -2,6 +2,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <future>
+#include <map>
+#include <mutex>
+#include <thread>
 
 #include "celebration_assets.hpp"  // made by CMake from engine/assets
 #include "util/image.hpp"
@@ -24,20 +29,31 @@ namespace {
 using Color = std::array<float, 3>;
 constexpr Color kInk{0.07f, 0.047f, 0.078f};
 constexpr Color kWhite{1.f, 1.f, 1.f};
-constexpr Color kGold{1.f, 0.82f, 0.12f};
+constexpr Color kLamp{0.80f, 0.90f, 1.f};
 constexpr float kPi = 3.14159265f;
 
-// The sweep: how long its front takes to cross the canvas, how long the slashes are (canvas
-// widths), and how long after the front the word lands: once the slashes have passed.
-constexpr float kCross = 0.75f;
-constexpr float kSlash = 0.7f;
-constexpr float kLand = 0.42f;
-constexpr float kClear = 1.35f;  // the closing sweep starts this long before the end
+// The script, in seconds of a celebration of kScript seconds (another length is stretched to it).
+// The floodlights strike from one end of the room to the other; the word goes by in letters as tall
+// as the canvas; the ball flies through, and as it passes a screen the word lands there.
+constexpr float kScript = 7.5f;
+constexpr float kStrike = 0.35f;
+constexpr float kLettersFrom = 0.85f, kLettersFor = 1.95f;
+constexpr float kBallFrom = 2.3f, kBallFor = 1.45f;
+constexpr float kSecondFire = 4.75f;
+constexpr float kLightsOff = 6.65f, kPictureBack = 6.9f;
+constexpr float kSparksFor = 2.f;  // one fountain, as drawn
 
 float clamp01(float v) { return std::clamp(v, 0.f, 1.f); }
 float ramp(float t, float from, float length) { return clamp01((t - from) / length); }
 
-Color inkOn(const Color& c) { return c[0] * 0.3f + c[1] * 0.59f + c[2] * 0.11f > 0.59f ? kInk : kWhite; }
+// The team's colour as light: a navy or black one would be lost in the night.
+Color asLight(const Color& c) {
+    const float top = std::max({c[0], c[1], c[2]});
+    if (top >= 0.65f) return c;
+    if (top < 0.08f) return {0.55f, 0.57f, 0.6f};
+    return {c[0] * 0.65f / top, c[1] * 0.65f / top, c[2] * 0.65f / top};
+}
+float easeOut(float v) { return 1.f - (1.f - v) * (1.f - v) * (1.f - v); }
 
 // ---- drawing the card on the CPU ----
 
@@ -168,78 +184,83 @@ void sampleLogo(const Picture& l, float u, float v, Color& c, float& a) {
         for (float& i : c) i /= a;
 }
 
-// The card: the logo on a white disc, the word in white with a heavy dark edge, the team's name on
-// a plate of its colour.
-Picture drawCard(const CelebrationRequest& q, Picture logo, float& wordAt) {
-    constexpr int W = 1600;
-    constexpr float kLean = 0.14f;  // the letters lean forward
-    const float edge = 20.f, drop = 16.f;
-    int bx0 = 0, by0 = 0, bx1 = 0, cap = 0;
-    stbtt_GetCodepointBox(&font(), 'H', &bx0, &by0, &bx1, &cap);
-    const float widthPerCap = std::max(0.3f, textWidth(q.word, 1.f / std::max(1, cap)));
-    const float wordCap = std::min(560.f, (W - 2 * TextShape::kReach) / (widthPerCap + kLean));
-    while (logo.w > 640 || logo.h > 640) logo = half(logo);  // shown at about 400 pixels
-
-    const float disc = logo.bgra.empty() ? 0.f : 480.f;
-    const float nameCap = q.name.empty() ? 0.f : 118.f, plate = q.name.empty() ? 0.f : nameCap * 1.75f;
-    const float wordTop = disc > 0 ? disc + 22.f : edge + 6.f;
-    const float plateTop = wordTop + wordCap + edge + drop + 26.f;
-    Drawing d(W, static_cast<int>(std::ceil(q.name.empty() ? plateTop - 14.f : plateTop + plate + 10.f)));
-
-    if (disc > 0) {
-        const float r = disc / 2, cx = W / 2.f, cy = r + 2;
-        const float inner = r * 1.34f;  // the logo's box
-        const float lw = logo.w >= logo.h ? inner : inner * logo.w / logo.h, lh = logo.w >= logo.h ? inner * logo.h / logo.w : inner;
-        for (int y = 0; y < int(disc) + 4; ++y)
-            for (int x = int(cx - r) - 2; x < int(cx + r) + 3; ++x) {
-                const float dist = std::hypot(x + 0.5f - cx, y + 0.5f - cy);
-                d.over(x, y, kInk, clamp01(r - dist));
-                d.over(x, y, q.color, clamp01(r - 9 - dist));
-                d.over(x, y, kWhite, clamp01(r - 26 - dist));
-                const float u = (x + 0.5f - (cx - lw / 2)) / lw, v = (y + 0.5f - (cy - lh / 2)) / lh;
-                if (u < 0 || v < 0 || u > 1 || v > 1) continue;
-                Color c;
-                float a = 0;
-                sampleLogo(logo, u, v, c, a);
-                d.over(x, y, c, a * clamp01(r - 26 - dist));
-            }
-    }
-
-    auto text = [&](const std::string& s, float capH, float top, const Color& fill, float outline, float shadow) {
-        const TextShape t = shapeText(s, capH);
-        const int above = static_cast<int>(capH * 0.32f) + TextShape::kReach;
-        const float left = (d.p.w - t.w) / 2.f;
-        // Leaning: a row above the middle of the letters moves right, one below moves left.
-        auto column = [&](int x, int row) { return static_cast<int>(std::lround(x - left - (above + capH / 2 - row) * kLean)); };
-        for (int y = 0; y < d.p.h; ++y) {
-            const int row = static_cast<int>(std::lround(y - top)) + above, under = row - static_cast<int>(shadow);
-            if (under >= t.h || row < 0) continue;
-            for (int x = 0; x < d.p.w; ++x) {
-                if (outline > 0) {
-                    d.over(x, y, kInk, clamp01(t.at(column(x, row), under) + outline + 0.5f));
-                    d.over(x, y, kInk, clamp01(t.at(column(x, row), row) + outline + 0.5f));
-                }
-                d.over(x, y, fill, clamp01(t.at(column(x, row), row) + 0.5f));
-            }
+// A line of text, centred at `mid`, with a dark edge; `fill` gives the colour at a height (0 top of
+// the capitals, 1 their foot).
+template <class F>
+void drawText(Drawing& d, const std::string& s, float capHeight, float top, float outline, F fill) {
+    const TextShape t = shapeText(s, capHeight);
+    const int above = static_cast<int>(capHeight * 0.32f) + TextShape::kReach;
+    const int left = static_cast<int>((d.p.w - t.w) / 2.f);
+    for (int y = 0; y < d.p.h; ++y) {
+        const int row = static_cast<int>(std::lround(y - top)) + above;
+        if (row < 0 || row >= t.h) continue;
+        const Color c = fill(clamp01((y - top) / capHeight));
+        for (int x = std::max(0, left); x < std::min(d.p.w, left + t.w); ++x) {
+            const float in = t.at(x - left, row);
+            d.over(x, y, kInk, clamp01(in + outline + 0.5f) * 0.9f);
+            d.over(x, y, c, clamp01(in + 0.5f));
         }
-    };
-
-    if (!q.name.empty()) {
-        // Wide enough for the name; a long one is set smaller.
-        const float perCap = textWidth(q.name, 1.f / std::max(1, cap));
-        const float size = std::min(nameCap, (W * 0.84f) / std::max(0.1f, perCap));
-        const float halfW = std::max(230.f, perCap * size / 2 + 70.f), mid = plateTop + plate / 2;
-        for (int y = int(plateTop); y < d.p.h; ++y)
-            for (int x = 0; x < W; ++x) {
-                const float lean = (mid - (y + 0.5f)) * 0.3f;
-                const float in = std::min(halfW - std::fabs(x + 0.5f - W / 2.f - lean), plate / 2 - std::fabs(y + 0.5f - mid));
-                d.over(x, y, kInk, clamp01(in));
-                d.over(x, y, q.color, clamp01(in - 11));
-            }
-        text(q.name, size, mid - size / 2, inkOn(q.color), 0, 0);
     }
-    text(q.word, wordCap, wordTop, kWhite, edge, drop);
-    wordAt = disc > 0 ? (wordTop - edge - 4) / d.p.h : 0.f;
+}
+
+float capsOf(const std::string& s) {  // the width of a line for capitals one pixel high
+    int x0 = 0, y0 = 0, x1 = 0, cap = 0;
+    stbtt_GetCodepointBox(&font(), 'H', &x0, &y0, &x1, &cap);
+    return std::max(0.3f, textWidth(s, 1.f / std::max(1, cap)));
+}
+
+// A word that isn't among the pictures drawn beforehand: plain steel letters.
+Picture drawWord(const std::string& word) {
+    constexpr int W = 1400;
+    const float cap = std::min(420.f, (W - 2.f * TextShape::kReach) / capsOf(word));
+    Drawing d(W, static_cast<int>(cap * 1.12f) + 28);
+    drawText(d, word, cap, 12.f, 9.f, [](float v) {
+        const float l = 0.8f + 0.18f * std::cos(v * 5.2f);
+        return Color{l * 0.96f, l * 0.98f, l};
+    });
+    return std::move(d.p);
+}
+
+// The team's name between two lines of its colour.
+Picture drawName(const std::string& name, const Color& color) {
+    constexpr int W = 1400, H = 170;
+    const float cap = std::min(112.f, W * 0.74f / capsOf(name));
+    Drawing d(W, H);
+    const float half = capsOf(name) * cap / 2 + 46.f, line = std::min(300.f, W / 2.f - half - 4.f);
+    for (int y = H / 2 - 7; y < H / 2 + 7; ++y)
+        for (int x = 0; x < W; ++x) {
+            const float out = std::fabs(x + 0.5f - W / 2.f);
+            if (out < half || out > half + line) continue;
+            const bool rim = y < H / 2 - 5 || y >= H / 2 + 5;
+            d.over(x, y, rim ? kInk : color, rim ? 0.5f : 1.f);
+        }
+    drawText(d, name, cap, H / 2.f - cap / 2, 5.f, [](float) { return Color{0.96f, 0.97f, 0.98f}; });
+    return std::move(d.p);
+}
+
+// The logo on a white disc in a steel ring.
+Picture drawEmblem(Picture logo, const Color& color) {
+    constexpr int W = 560;
+    while (logo.w > 640 || logo.h > 640) logo = half(logo);  // shown at about 400 pixels
+    Drawing d(W, W);
+    const float r = W / 2.f - 2, c = W / 2.f, inner = r * 1.3f;
+    const float lw = logo.w >= logo.h ? inner : inner * logo.w / logo.h, lh = logo.w >= logo.h ? inner * logo.h / logo.w : inner;
+    for (int y = 0; y < W; ++y)
+        for (int x = 0; x < W; ++x) {
+            const float dx = x + 0.5f - c, dy = y + 0.5f - c, dist = std::hypot(dx, dy);
+            if (dist > r + 1) continue;
+            const float turn = std::atan2(dy, dx), shine = 0.5f + 0.32f * std::cos(2 * turn + 1.2f) + 0.16f * std::cos(5 * turn);
+            d.over(x, y, {shine * 0.95f, shine * 0.98f, shine}, clamp01(r - dist));
+            d.over(x, y, color, clamp01(r - 20 - dist));
+            const float l = 0.98f - 0.16f * clamp01((dy / r + 1) / 2) * (dist / r);
+            d.over(x, y, {l, l, l}, clamp01(r - 32 - dist));
+            const float u = (dx + lw / 2) / lw, v = (dy + lh / 2) / lh;
+            if (u < 0 || v < 0 || u > 1 || v > 1) continue;
+            Color k;
+            float a = 0;
+            sampleLogo(logo, u, v, k, a);
+            d.over(x, y, k, a * clamp01(r - 32 - dist));
+        }
     return std::move(d.p);
 }
 
@@ -253,11 +274,108 @@ Picture whiteShape(int w, int h, F inside) {
     return p;
 }
 
-// A number from 0 to 1 that is always the same for the same piece of confetti.
+// A number from 0 to 1 that is always the same for the same lamp.
 float chance(uint32_t i, uint32_t salt) {
     uint32_t h = i * 0x9E3779B1u ^ salt * 0x85EBCA77u;
     h ^= h >> 15, h *= 0x2C1B3C6Du, h ^= h >> 12, h *= 0x297A2D39u, h ^= h >> 15;
     return float(h >> 8) / float(1u << 24);
+}
+
+// ---- the pictures drawn beforehand (engine/assets/touchdown.pack, made by tools/touchdown_art) ----
+
+// Each is a JPEG with the colours on its left half and how solid they are on its right half.
+bool unpack(const uint8_t* data, size_t size, Picture& p) {
+    std::vector<uint8_t> both;
+    int w = 0, h = 0;
+    std::string error;
+    if (!decodeImageBGRA(data, size, 8192, both, w, h, error)) return false;
+    p.w = w / 2, p.h = h;
+    p.bgra.resize(static_cast<size_t>(p.w) * h * 4);
+    for (int y = 0; y < h; ++y) {
+        const uint8_t* s = &both[static_cast<size_t>(y) * w * 4];
+        uint8_t* d = &p.bgra[static_cast<size_t>(y) * p.w * 4];
+        for (int x = 0; x < p.w; ++x, d += 4) {
+            std::memcpy(d, s + x * 4, 3);
+            const int a = s[(p.w + x) * 4 + 1];
+            d[3] = static_cast<uint8_t>(a < 5 ? 0 : a);  // (JPEG leaves a little noise where there is nothing)
+        }
+    }
+    return true;
+}
+
+// Every picture whose name starts with one of `starts`, read on a few threads at once.
+std::map<std::string, Picture> readPack(const std::vector<std::string>& starts) {
+    struct Entry {
+        std::string name;
+        const uint8_t* data;
+        size_t size;
+    };
+    const auto* pack = reinterpret_cast<const uint8_t*>(assets::kTouchdown);
+    auto number = [&](size_t at) {
+        uint32_t v = 0;
+        std::memcpy(&v, pack + at, 4);
+        return v;
+    };
+    std::vector<Entry> wanted;
+    const uint32_t count = number(0);
+    size_t at = 4 + size_t(count) * 28;
+    for (uint32_t i = 0; i < count; ++i) {
+        const char* n = reinterpret_cast<const char*>(pack + 4 + size_t(i) * 28);
+        const std::string name(n, strnlen(n, 24));
+        const uint32_t size = number(4 + size_t(i) * 28 + 24);
+        if (std::any_of(starts.begin(), starts.end(), [&](auto& s) { return name.rfind(s, 0) == 0; })) wanted.push_back({name, pack + at, size});
+        at += size;
+    }
+    std::vector<Picture> pictures(wanted.size());
+    std::vector<std::future<void>> jobs;
+    const size_t threads = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 6u);
+    for (size_t t = 0; t < threads; ++t)
+        jobs.push_back(std::async(std::launch::async, [&, t] {
+            for (size_t i = t; i < wanted.size(); i += threads) unpack(wanted[i].data, wanted[i].size, pictures[i]);
+        }));
+    for (auto& j : jobs) j.get();
+    std::map<std::string, Picture> out;
+    for (size_t i = 0; i < wanted.size(); ++i) out[wanted[i].name] = std::move(pictures[i]);
+    return out;
+}
+
+// Kept once read: the next press starts at once.
+std::shared_ptr<const CelebrationArt> artFor(const std::string& word) {
+    static std::mutex m;
+    static std::map<std::string, std::shared_ptr<const CelebrationArt>> known;
+    std::lock_guard l(m);
+    if (auto it = known.find(word); it != known.end()) return it->second;
+    auto art = std::make_shared<CelebrationArt>();
+    auto p = readPack({word + "/"});
+    for (int i = 0; p.count(word + "/" + std::to_string(i)); ++i) {
+        art->word.push_back({std::move(p[word + "/" + std::to_string(i)])});
+        // Sizes for the smaller screens: a picture shown at a third of its size would shimmer.
+        while (art->word.back().back().w > 300) art->word.back().push_back(half(art->word.back().back()));
+    }
+    if (art->word.empty()) return nullptr;  // not one of ours
+    for (const char* n : {"big", "big-edge"}) art->letters.push_back(std::move(p[word + "/" + n]));
+    return known[word] = art;
+}
+
+std::shared_ptr<const CelebrationScene> scene() {
+    static std::once_flag once;
+    static std::shared_ptr<const CelebrationScene> kept;
+    std::call_once(once, [] {
+        auto s = std::make_shared<CelebrationScene>();
+        auto p = readPack({"night", "ball/", "sparks/", "smoke/"});
+        s->night = std::move(p["night"]);
+        for (int i = 0; p.count("ball/" + std::to_string(i)); ++i) s->ball.push_back(std::move(p["ball/" + std::to_string(i)]));
+        for (int i = 0; p.count("sparks/" + std::to_string(i)); ++i) s->sparks.push_back(std::move(p["sparks/" + std::to_string(i)]));
+        for (int i = 0; p.count("smoke/" + std::to_string(i)); ++i) s->smoke.push_back(std::move(p["smoke/" + std::to_string(i)]));
+        // A soft light, and one lamp: a bright middle in a wide glow.
+        s->glow = whiteShape(256, 256, [](float x, float y) { return std::pow(clamp01(1 - std::hypot(x - 128, y - 128) / 128), 2.6f); });
+        s->lamp = whiteShape(256, 256, [](float x, float y) {
+            const float r = std::hypot(x - 128, y - 128) / 128;
+            return 1.25f * std::exp(-r * r * 9.f) * (1 - clamp01((r - 0.6f) / 0.4f));
+        });
+        kept = std::move(s);
+    });
+    return kept;
 }
 
 }  // namespace
@@ -274,9 +392,16 @@ std::shared_ptr<const Celebration> makeCelebration(CelebrationRequest q, Clock::
     Picture logo;
     if (!q.logo.empty() && !decodeImageBGRA(reinterpret_cast<const uint8_t*>(q.logo.data()), q.logo.size(), 2048, logo.bgra, logo.w, logo.h, error)) return nullptr;
     q.logo.clear();
-    c->card.push_back(drawCard(q, std::move(logo), c->wordTop));
-    while (c->card.back().w > 200) c->card.push_back(half(c->card.back()));
-    if (q.ball && !decodeImageBGRA(assets::kFootball, sizeof assets::kFootball, 4096, c->ball.bgra, c->ball.w, c->ball.h, error)) return nullptr;
+    if (!logo.bgra.empty()) c->emblem = drawEmblem(std::move(logo), q.color);
+    if (!q.name.empty()) c->name = drawName(q.name, asLight(q.color));
+    c->scene = scene();
+    c->art = artFor(q.word);
+    if (!c->art) {
+        auto plain = std::make_shared<CelebrationArt>();
+        plain->word.push_back({drawWord(q.word)});
+        while (plain->word[0].back().w > 300) plain->word[0].push_back(half(plain->word[0].back()));
+        c->art = std::move(plain);
+    }
     c->request = std::move(q);
     c->start = start;
     return c;
@@ -313,31 +438,55 @@ void CelebrationPainter::prepare(std::shared_ptr<const Celebration> c) {
     if (c_ == c) return;
     release();
     c_ = std::move(c);
-    auto upload = [&](const Picture& p) {
-        TexId t = r_.createTexture(p.w, p.h, TexUsage::Upload);
-        r_.uploadBGRA(t, p.bgra.data(), p.w * 4);
-        return t;
+    auto want = [&](const Picture& p, TexId& to) {
+        if (!p.bgra.empty()) waiting_.push_back({&p, &to});
     };
-    for (auto& p : c_->card) card_.push_back(upload(p));
-    if (!c_->ball.bgra.empty()) ball_ = upload(c_->ball);
-    plain_ = upload({2, 2, std::vector<uint8_t>(16, 255)});
-    // A transparent rim, so that a turned piece of confetti keeps smooth edges.
-    piece_ = upload(whiteShape(32, 32, [](float x, float y) { return std::min({x, 32 - x, y, 32 - y}) - 1.5f; }));
-    // The slanted left end of a slash; turned half round it is the right end.
-    wedge_ = upload(whiteShape(256, 256, [](float x, float y) { return x + y - 255.5f; }));
+    auto wantAll = [&](const std::vector<Picture>& from, std::vector<TexId>& to) {
+        to.assign(from.size(), 0);
+        for (size_t i = 0; i < from.size(); ++i) want(from[i], to[i]);
+    };
+    // In the order they are needed.
+    const CelebrationScene& s = *c_->scene;
+    want(s.night, night_), want(s.lamp, lamp_), want(s.glow, glow_);
+    wantAll(c_->art->letters, letters_);
+    word_.resize(c_->art->word.size());
+    for (size_t i = 0; i < word_.size(); ++i) wantAll(c_->art->word[i], word_[i]);
+    want(c_->name, name_), want(c_->emblem, emblem_);
+    if (c_->request.ball) wantAll(s.ball, ball_);
+    wantAll(s.smoke, smoke_);
+    wantAll(s.sparks, sparks_);
+}
+
+void CelebrationPainter::load(size_t most) {
+    size_t done = 0;
+    for (; next_ < waiting_.size() && done < most; ++next_) {
+        const Picture& p = *waiting_[next_].first;
+        const TexId t = r_.createTexture(p.w, p.h, TexUsage::Upload);
+        r_.uploadBGRA(t, p.bgra.data(), p.w * 4);
+        *waiting_[next_].second = t;
+        done += p.bgra.size();
+    }
 }
 
 void CelebrationPainter::release() {
-    for (TexId t : card_) r_.destroyTexture(t);
-    card_.clear();
-    for (TexId* t : {&ball_, &plain_, &piece_, &wedge_}) {
-        if (*t) r_.destroyTexture(*t);
-        *t = 0;
-    }
+    for (size_t i = 0; i < next_; ++i) r_.destroyTexture(*waiting_[i].second);
+    waiting_.clear();
+    next_ = 0;
+    night_ = lamp_ = glow_ = name_ = emblem_ = 0;
+    for (auto* v : {&letters_, &ball_, &smoke_, &sparks_}) v->clear();
+    word_.clear();
     c_.reset();
 }
 
-void CelebrationPainter::sprite(TexId tex, float cx, float cy, float w, float h, float angle, const Color& tint, float opacity, bool mirrored, float top) {
+float CelebrationPainter::script(double seconds) const { return static_cast<float>(seconds * kScript / c_->request.seconds); }
+
+bool CelebrationPainter::covers(double seconds) const {
+    if (!c_ || !night_ || seconds < 0) return false;
+    const float t = script(seconds);
+    return t > 0.26f && t < kPictureBack;
+}
+
+void CelebrationPainter::sprite(TexId tex, float cx, float cy, float w, float h, float angle, const Color& tint, float opacity, const Part& part) {
     if (!tex || opacity <= 0.004f) return;
     cx = (cx - rx_) * sx_, cy = (cy - ry_) * sy_, w *= sx_, h *= sy_;
     if (w < 1.f || h < 1.f) return;
@@ -350,34 +499,34 @@ void CelebrationPainter::sprite(TexId tex, float cx, float cy, float w, float h,
     u.dstRect[0] = cx - bw / 2, u.dstRect[1] = cy - bh / 2;
     u.dstRect[2] = u.sizes[2] = bw;
     u.dstRect[3] = u.sizes[3] = bh;
-    u.sizes[0] = w, u.sizes[1] = h / (1 - top);  // the whole picture's size, as drawn
-    u.crop[2] = mirrored ? -bw : bw, u.crop[3] = bh;
-    u.crop[0] = w / 2 - u.crop[2] / 2, u.crop[1] = u.sizes[1] - h / 2 - bh / 2;
-    u.xform[0] = cs, u.xform[1] = mirrored ? sn : -sn;
-    u.fparams[3] = opacity;
-    u.iparams[3] = 2u | 4u | 8u;  // its own alpha, tinted, plain filtering
+    u.sizes[0] = w / part.w, u.sizes[1] = h / part.h;  // the whole picture's size, as drawn
+    u.crop[2] = bw, u.crop[3] = bh;
+    u.crop[0] = part.x * u.sizes[0] + (w - bw) / 2, u.crop[1] = part.y * u.sizes[1] + (h - bh) / 2;
+    u.xform[0] = cs, u.xform[1] = -sn;
+    u.fparams[3] = std::min(1.f, opacity);
+    // Plain filtering, its own alpha, tinted: the last two cost something, so only where they show.
+    u.iparams[3] = 8u | (part.solid && angle == 0.f ? 0u : 2u) | (tint[0] > 0.995f && tint[1] > 0.995f && tint[2] > 0.995f ? 0u : 4u);
     for (int k = 0; k < 3; ++k) u.grade0[k] = tint[k];
     u.grade1[0] = u.grade1[1] = u.grade1[2] = 1.f;
     r_.drawTextured(tex, u);
 }
 
-// One colour, no picture and no blending when it is solid: the cheapest draw there is.
-void CelebrationPainter::block(float cx, float cy, float w, float h, const Color& color, float opacity) {
-    if (opacity <= 0.004f) return;
-    // To whole pixels, so that what is drawn beside it meets it.
-    const float x0 = std::round((cx - w / 2 - rx_) * sx_), x1 = std::round((cx + w / 2 - rx_) * sx_);
-    const float y0 = std::round((cy - h / 2 - ry_) * sy_), y1 = std::round((cy + h / 2 - ry_) * sy_);
-    if (x1 <= x0 || y1 <= y0 || x1 <= 0 || y1 <= 0 || x0 >= tw_ || y0 >= th_) return;
-    Uniforms u{};
-    u.dstRect[0] = x0, u.dstRect[1] = y0;
-    u.dstRect[2] = u.sizes[2] = x1 - x0;
-    u.dstRect[3] = u.sizes[3] = y1 - y0;
-    u.sizes[0] = u.sizes[1] = u.crop[2] = u.crop[3] = 1;
-    u.xform[0] = 1;
-    std::copy(color.begin(), color.end(), u.bg);
-    u.fparams[3] = opacity;
-    u.iparams[3] = 1;  // solid
-    r_.drawTextured(plain_, u);
+// Placed from the middle of a screen, along its own edges, and cut off at them.
+void CelebrationPainter::on(const CelebrationScreen& s, TexId tex, float x, float y, float w, float h, const Color& tint, float opacity, Part part) {
+    const float mx = s.x + s.w / 2, my = s.y + s.h / 2;
+    if (s.angle != 0.f) {
+        // A tilted one can't be cut, so it is made to fit.
+        w = std::min(w, 2 * (s.w / 2 - std::min(std::fabs(x), s.w / 2 - 1)));
+        h = std::min(h, 2 * (s.h / 2 - std::min(std::fabs(y), s.h / 2 - 1)));
+        const float a = s.angle * kPi / 180.f, cs = std::cos(a), sn = std::sin(a);
+        return sprite(tex, mx + x * cs - y * sn, my + x * sn + y * cs, w, h, s.angle, tint, opacity, part.solid ? Part{0, 0, 1, 1, true} : Part{});
+    }
+    const float x0 = std::max(x - w / 2, -s.w / 2), x1 = std::min(x + w / 2, s.w / 2);
+    const float y0 = std::max(y - h / 2, -s.h / 2), y1 = std::min(y + h / 2, s.h / 2);
+    if (x1 <= x0 || y1 <= y0) return;
+    part.x += part.w * (x0 - (x - w / 2)) / w, part.y += part.h * (y0 - (y - h / 2)) / h;
+    part.w *= (x1 - x0) / w, part.h *= (y1 - y0) / h;
+    sprite(tex, mx + (x0 + x1) / 2, my + (y0 + y1) / 2, x1 - x0, y1 - y0, 0, tint, opacity, part);
 }
 
 void CelebrationPainter::draw(double seconds, int canvasW, int canvasH, const Rect& region, int targetW, int targetH, const std::vector<CelebrationScreen>& screens) {
@@ -386,94 +535,124 @@ void CelebrationPainter::draw(double seconds, int canvasW, int canvasH, const Re
     tw_ = float(targetW), th_ = float(targetH);
     sx_ = tw_ / region.w, sy_ = th_ / region.h;
     const CelebrationRequest& q = c_->request;
-    const float t = float(seconds), W = float(canvasW), H = float(canvasH), dir = q.toRight ? 1.f : -1.f;
-    const float clear = float(q.seconds) - kClear;
-    // How far along the way a point is, 0..1, and when each sweep's front gets there.
+    const Color team = asLight(q.color);
+    const float t = script(seconds), W = float(canvasW), H = float(canvasH);
+
+    // The ball's way across, and with it when each screen's turn comes.
+    const float ballW = std::min(W * 0.46f, H * 1.05f), span = W + 2 * ballW * 0.55f;
     auto along = [&](float x) { return clamp01(q.toRight ? x / W : 1.f - x / W); };
-
-    // Each screen: its picture dims as the slashes hide it, so the word reads over anything.
-    struct Shown {
+    struct Turn {
         const CelebrationScreen* s;
-        float cx, cy, at;
+        float cx, cy, u, land, size;
+        uint32_t id;
     };
-    std::vector<Shown> shown;
-    std::vector<float> sizes;
+    std::vector<Turn> turns;
     for (auto& s : screens) {
-        shown.push_back({&s, s.x + s.w / 2, s.y + s.h / 2, along(s.x + s.w / 2) * kCross});
-        sizes.push_back(std::sqrt(s.w * s.h));
-    }
-    for (auto& s : shown) {
-        const float dim = 0.45f * ramp(t, s.at + 0.1f, 0.2f) * (1.f - ramp(t, clear + s.at + 0.1f, 0.2f));
-        if (s.s->angle == 0.f) block(s.cx, s.cy, s.s->w, s.s->h, {0.f, 0.f, 0.f}, dim);
-        else sprite(plain_, s.cx, s.cy, s.s->w, s.s->h, s.s->angle, {0.f, 0.f, 0.f}, dim);
+        const float cx = s.x + s.w / 2, u = along(cx);
+        turns.push_back({&s, cx, s.y + s.h / 2, u, kBallFrom + kBallFor * (u * W + ballW * 0.55f) / span + 0.05f, std::sqrt(s.w * s.h), uint32_t(turns.size())});
     }
 
-    // Confetti, all over the canvas; only what falls across a screen is drawn.
-    if (!sizes.empty()) {
-        std::nth_element(sizes.begin(), sizes.begin() + sizes.size() / 2, sizes.end());
-        const float piece = sizes[sizes.size() / 2] * 0.06f;
-        const int count = static_cast<int>(std::min(420.f, W * H / (piece * piece * 70.f)));
-        const Color colors[] = {q.color, kWhite, kGold, q.color};
-        for (int i = 0; i < count; ++i) {
-            const float x0 = chance(i, 1) * W, from = along(x0) * kCross + kLand + chance(i, 2) * 0.5f, age = t - from;
-            if (age < 0 || t > clear + along(x0) * kCross + 0.1f) continue;
-            const float fall = H * (0.28f + 0.3f * chance(i, 3));
-            const float y = std::fmod(chance(i, 4) * H * 1.1f + age * fall, H * 1.1f) - H * 0.05f;
-            const float x = x0 + std::sin(age * (1.5f + 2 * chance(i, 5)) + 6.f * chance(i, 6)) * piece * 2.2f;
-            const float size = piece * (0.7f + 0.8f * chance(i, 7));
-            const bool seen = std::any_of(screens.begin(), screens.end(), [&](auto& s) {
-                const float reach = s.angle == 0.f ? 0.f : std::fabs(s.w - s.h) / 2;  // tilted: a little too much is fine
-                return x > s.x - size && x < s.x + s.w + size && y > s.y - size - reach && y < s.y + s.h + size + reach;
-            });
-            if (!seen) continue;
-            const float flutter = 0.25f + 0.75f * std::fabs(std::cos(age * (3 + 4 * chance(i, 8)) + 6.f * chance(i, 9)));
-            sprite(piece_, x, y, size, size * 0.62f * flutter, 360.f * chance(i, 10) + age * 160.f * (chance(i, 11) - 0.5f), colors[i % 4], ramp(age, 0, 0.15f));
+    // Night falls and the floodlights strike. The night is solid: what is under it needn't be drawn.
+    for (auto& n : turns) {
+        const CelebrationScreen& s = *n.s;
+        const float there = ramp(t, n.u * 0.12f, 0.12f) * (1.f - ramp(t, kPictureBack + n.u * 0.3f, 0.3f));
+        if (there <= 0) continue;
+        auto lamp = [&](uint32_t i) {  // it catches, stumbles, then burns, brightest at first
+            const float on = kStrike + n.u * 0.6f + chance(i, 2) * 0.12f, age = t - on;
+            if (age < 0) return 0.f;
+            const float caught = age < 0.05f ? 0.5f : age < 0.09f ? 0.15f : 1.f + 0.9f * std::exp(-(age - 0.09f) * 7.f);
+            return caught * (1.f - ramp(t, kLightsOff + n.u * 0.3f, 0.22f));
+        };
+        const float lit = lamp(n.id * 64 + 63), l = std::min(1.35f, lit > 1.f && lit < 1.01f ? 1.f : lit);
+        Part all{0, 0, 1, 1, there >= 1.f};
+        const float shape = s.w / s.h, picture = 16.f / 9;
+        if (shape < picture) all.w = shape / picture, all.x = (1 - all.w) / 2;  // an upright screen shows its middle
+        else all.h = picture / shape;
+        on(s, night_, 0, 0, s.w, s.h, {l, l, l}, there, all);
+        if (lit <= 0) continue;
+        on(s, glow_, 0, s.h * 0.5f, s.w * 1.5f, s.h * 0.8f, team, 0.45f * l * (1 - ramp(t, n.land + 0.6f, 0.6f)));  // (the smoke then hides it)
+        const int cols = s.h > s.w ? 4 : 6, rows = 2;
+        const float gap = n.size * 0.085f, up = -s.h * 0.35f;
+        on(s, glow_, 0, up, gap * (cols * 1.35f + 4), gap * 5.5f, kLamp, 0.8f * l);
+        for (int k = 0; k < cols * rows; ++k) {
+            const float v = lamp(n.id * 64 + uint32_t(k));
+            on(s, lamp_, (k % cols - (cols - 1) / 2.f) * gap * 1.35f, up + (k / cols - 0.5f) * gap, gap * 2.5f, gap * 2.5f, kWhite, v);
+        }
+        on(s, glow_, 0, up, s.w * 1.7f, n.size * 0.09f, kLamp, 0.8f * l);  // the streak they leave in a lens
+    }
+
+    // The word in letters as tall as the canvas, going by behind the screens as if each were a window.
+    const float p = ramp(t, kLettersFrom, kLettersFor);
+    if (letters_.size() == 2 && p > 0 && p < 1) {
+        const Picture& big = c_->art->letters[0];
+        const float h = H * 1.18f, w = h * big.w / big.h, eased = p + (p * p * (3 - 2 * p) - p) * 0.35f;
+        const float x = W + w / 2 - eased * (W + w), y = H * 0.52f;
+        // Only what the screens show of them.
+        for (auto& n : turns) {
+            const float a = n.s->angle * kPi / 180.f, cs = std::fabs(std::cos(a)), sn = std::fabs(std::sin(a));
+            const float rw = n.s->w * cs + n.s->h * sn, rh = n.s->w * sn + n.s->h * cs;
+            const CelebrationScreen window{n.cx - rw / 2, n.cy - rh / 2, rw, rh, 0};
+            on(window, letters_[0], x - n.cx, y - n.cy, w, h, kWhite, 1);
+            on(window, letters_[1], x - n.cx, y - n.cy, w, h, team, 1);
         }
     }
 
-    // The ball. Once with the opening sweep, once back again behind the words.
-    const float ballW = std::min(W * 0.42f, H * 1.25f), ballH = c_->ball.w ? ballW * c_->ball.h / c_->ball.w : 0.f;
-    auto fly = [&](float p, float way) {
-        if (p <= 0 || p >= 1) return;
-        const float span = W + 2 * ballW, x = way > 0 ? -ballW + p * span : W + ballW - p * span;
-        const float y = H * (0.56f - 0.26f * std::sin(p * kPi));
-        const float slope = std::atan2(-H * 0.26f * kPi * std::cos(p * kPi), span) * 180.f / kPi;
-        sprite(ball_, x, y, ballW, ballH, slope * way, kWhite, 1.f, way < 0);
-    };
-    if (clear > 4.f) fly((t - 2.3f) / 1.7f, -dir);
-
-    const Picture& card = c_->card.front();
-    for (auto& s : shown) {
-        const float age = t - s.at - kLand;
-        if (age < 0 || t > clear + s.at + 0.2f) continue;
+    // Smoke in the team's colour, the word, the sparks.
+    for (auto& n : turns) {
+        const CelebrationScreen& s = *n.s;
+        const float age = t - n.land, out = ramp(t, kLightsOff + n.u * 0.3f, 0.3f);
+        if (age < 0 || out >= 1) continue;
+        const float here = 1 - out;
+        if (smoke_.size() == 2) {
+            const float rise = easeOut(clamp01(age / 2.2f)), h = s.h * 0.78f, wide = std::min(0.62f, 0.55f * s.w / s.h * 0.5625f);
+            const Color smoke{0.06f + team[0] * 0.86f, 0.06f + team[1] * 0.86f, 0.06f + team[2] * 0.86f};
+            for (int k = 0; k < 2; ++k) {
+                const float drift = clamp01((k ? 0.36f - age * 0.035f : age * 0.05f) + chance(n.id, 5) * 0.02f);
+                const float tall = h * (s.angle != 0.f ? 0.7f : k ? 0.62f : 1.f);
+                on(s, smoke_[k], 0, s.h / 2 - tall * (0.12f + rise * (k ? 0.26f : 0.36f)), s.w * 1.02f, tall, smoke, (k ? 0.8f : 0.9f) * here * ramp(age, 0, 0.7f), {drift, 0, wide, 1});
+            }
+        }
         // As large as fits upright on the screen, tilted ones included.
-        const float a = s.s->angle * kPi / 180.f, cs = std::fabs(std::cos(a)), sn = std::fabs(std::sin(a));
-        // (There the logo is left off: the word gets larger for it.)
-        const float top = sn > 0.2f ? c_->wordTop : 0.f, aspect = card.w / (card.h * (1 - top));
-        const float fit = std::min(s.s->w * 0.92f / (cs + sn / aspect), s.s->h * 0.88f / (sn + cs / aspect));
-        // It lands: from large, a touch too small, then settles and swells slowly.
-        float k = age < 0.2f ? 2.4f + (0.93f - 2.4f) * (age / 0.2f) * (age / 0.2f) : age < 0.32f ? 0.93f + 0.1f * (age - 0.2f) / 0.12f : 1.f + 0.03f * std::exp(-(age - 0.32f) * 9.f);
-        k *= 1.f + 0.018f * std::sin(age * 2.6f);
-        const float w = fit * k;
-        size_t level = 0;
-        while (level + 1 < card_.size() && c_->card[level + 1].w >= w * sx_) ++level;
-        sprite(card_[level], s.cx, s.cy, w, w / aspect, 0, kWhite, ramp(age, 0, 0.09f), false, top);
+        const Picture& pic = c_->art->word[0][0];
+        const float a = s.angle * kPi / 180.f, cs = std::fabs(std::cos(a)), sn = std::fabs(std::sin(a));
+        const bool emblem = emblem_ && sn < 0.2f;  // (left off a tilted one: the word gets larger for it)
+        const float shape = float(pic.w) / pic.h, tall = 1 / shape + (name_ ? 0.14f : 0.f);
+        const float fit = std::min(s.w * 0.92f / (cs + sn * tall), s.h * (emblem ? 0.5f : 0.7f) / (sn + cs * tall));
+        const float hit = clamp01(age / 0.34f), w = fit * (1 + 0.55f * (1 - easeOut(hit)) + age * 0.006f), seen = ramp(age, 0, 0.1f) * here;
+        const float down = emblem ? s.h * 0.1f : name_ ? -fit * 0.05f : 0.f;
+        if (s.angle == 0.f) on(s, glow_, 0, down, fit * 1.8f, fit * 0.9f, kLamp, 0.85f * std::exp(-age * 5.f));
+        // The light moves over it: from one picture to the next.
+        const float at = word_.size() > 1 ? (word_.size() - 1) * (0.5f - 0.42f * std::cos(age * 1.5f)) : 0.f;
+        const size_t first = std::min(size_t(at), word_.size() - 1);
+        for (size_t k = first; k < std::min(first + 2, word_.size()); ++k) {
+            size_t level = 0;
+            while (level + 1 < word_[k].size() && c_->art->word[k][level + 1].w >= w * sx_) ++level;
+            sprite(word_[k][level], n.cx, n.cy + down, w, w / shape, 0, kWhite, seen * (k == first ? 1.f : at - first));
+        }
+        sprite(name_, n.cx, n.cy + down + fit * (0.5f / shape + 0.085f), std::min(fit, s.w * 0.92f), std::min(fit, s.w * 0.92f) * 170 / 1400, 0, kWhite, ramp(age, 0.35f, 0.3f) * here);
+        if (emblem) {
+            const float in = clamp01((age - 0.18f) / 0.3f), e = std::min(s.h * 0.36f, s.w * 0.5f) * (1 + 0.5f * (1 - easeOut(in)));
+            sprite(emblem_, n.cx, n.cy + down - fit * 0.5f / shape - std::min(s.h * 0.36f, s.w * 0.5f) * 0.5f, e, e, 0, kWhite, ramp(age, 0.18f, 0.12f) * here);
+        }
+        for (float from : {n.land, kSecondFire + n.u * 0.3f}) {
+            const float f = t - from;
+            const int frame = int(f / kSparksFor * sparks_.size());
+            if (f < 0 || frame >= int(sparks_.size())) continue;
+            const float h = s.angle != 0.f ? s.h * 0.98f : std::min(s.h, s.w * 1.1f), jet = h * 0.42f;
+            const bool two = s.w > s.h && n.size > W * 0.09f;
+            on(s, glow_, 0, s.h * 0.5f, s.w * 1.2f, s.h * 0.55f, {1.f, 0.9f, 0.75f}, 0.4f * std::min(1.f, f * 12) * (1 - ramp(f, 1.f, 0.4f)) * here);
+            for (int side = two ? -1 : 0; side <= (two ? 1 : 0); side += 2) on(s, sparks_[frame], side * s.w * 0.36f, s.h / 2 - h / 2, jet, h, kWhite, here);
+        }
     }
 
-    // The sweeps, over everything: four slashes, each a little ahead of or behind the next.
-    const Color slashes[] = {kWhite, q.color, kInk, q.color};
-    const float lag[] = {0.06f, 0.f, 0.1f, 0.03f};
-    for (float begin : {0.f, clear})
-        for (int i = 0; i < 4; ++i) {
-            const float front = (t - begin - lag[i]) / kCross;  // canvas widths travelled
-            if (front <= 0 || front >= 1 + kSlash + 0.1f) continue;
-            const float x = (q.toRight ? front - kSlash / 2 : 1 - front + kSlash / 2) * W, y = H * (0.125f + 0.25f * i), high = H * 0.29f;
-            const float end = W * kSlash * 0.1f, middle = W * kSlash - 2 * end;
-            // The ends reach a pixel under the middle, so no line shows between them.
-            for (float side : {-1.f, 1.f}) sprite(wedge_, x + side * ((middle + end) / 2 - 1.f / sx_), y, end, high, (side < 0) == q.toRight ? 0.f : 180.f, slashes[i], 1.f, !q.toRight);
-            block(x, y, middle, high, slashes[i], 1.f);
-        }
-    fly(t / 1.15f, dir);
+    // The ball, over everything: a turn a second.
+    const float b = (t - kBallFrom) / kBallFor;
+    if (!ball_.empty() && b > 0 && b < 1) {
+        const Picture& pic = c_->scene->ball[0];
+        const float x = -ballW * 0.55f + b * span, y = H * (0.56f - 0.1f * std::sin(b * kPi)), step = t * ball_.size();
+        const size_t i = size_t(step) % ball_.size();
+        sprite(ball_[i], q.toRight ? x : W - x, y, ballW, ballW * pic.h / pic.w, (b * 0.3f - 0.12f) * 57.f * (q.toRight ? 1 : -1), kWhite, 1);
+    }
 }
 
 }  // namespace mosaic
