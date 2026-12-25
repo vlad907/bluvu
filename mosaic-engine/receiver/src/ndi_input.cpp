@@ -30,7 +30,7 @@ struct Recv {
 
 class NdiInput final : public FrameInput {
 public:
-    explicit NdiInput(const std::string& sourceName) : name_(sourceName), check_(sourceName), recv_(connect()) {
+    NdiInput(const std::string& sourceName, bool gpuDecode) : name_(sourceName), gpuDecode_(gpuDecode), check_(sourceName), recv_(connect()) {
         if (recv_->instance) thread_ = std::thread([this] { run(); });
     }
 
@@ -46,6 +46,13 @@ public:
         desc.allow_video_fields = false;
         desc.p_ndi_recv_name = "Mosaic Receiver";
         recv->instance = NDIlib_recv_create_v3(&desc);
+        // Both spellings are in use, as in the engine (io/ndi_sdk.cpp); NDI ignores what it doesn't know.
+        if (recv->instance && gpuDecode_)
+            for (const char* ask : {"<ndi_video_codec type=\"hardware\"/>", "<ndi_hwaccel enabled=\"true\"/>"}) {
+                NDIlib_metadata_frame_t m;
+                m.p_data = const_cast<char*>(ask);
+                NDIlib_recv_send_metadata(recv->instance, &m);
+            }
         return recv;
     }
 
@@ -103,6 +110,7 @@ private:
     }
 
     std::string name_;
+    bool gpuDecode_ = false;  // before recv_: connect() reads both
     StreamCheck check_;
     std::shared_ptr<Recv> recv_;
     StreamQueue queue_;
@@ -112,13 +120,13 @@ private:
 
 }  // namespace
 
-std::unique_ptr<FrameInput> createNdiInput(const std::string& sourceName, std::string& whyNot) {
+std::unique_ptr<FrameInput> createNdiInput(const std::string& sourceName, std::string& whyNot, bool gpuDecode) {
     static const bool initialised = NDIlib_initialize();
     if (!initialised) {
         whyNot = "NDI runtime missing or CPU not supported";
         return nullptr;
     }
-    auto in = std::make_unique<NdiInput>(sourceName);
+    auto in = std::make_unique<NdiInput>(sourceName, gpuDecode);
     if (!in->ok()) {
         whyNot = "cannot create an NDI receiver";
         return nullptr;

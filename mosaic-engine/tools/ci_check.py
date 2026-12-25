@@ -821,6 +821,33 @@ with tempfile.TemporaryDirectory() as tmp:
         call("PUT", "/api/endpoints/quad-pc", {"displays": [{"output": "out-1", "part": {"cols": 2, "rows": 2, "index": k, "gapX": 5000}} for k in (1, 2, 3, 4)]})
         r = call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": []})
         check(r["displays"][0]["crop"]["w"] >= 0.25 - 1e-9, f"an oversized gap still leaves half the picture on the screens ({r['displays'][0]['crop']['w']:.3f})")
+        # The inputs taken straight from the network, where the screens show nothing else.
+        print("a 2x2 that takes its inputs itself:", flush=True)
+        before = call("GET", "/api/layout")["sources"]
+        quad = lambda: json.loads(get("/api/endpoints/displays?host=QUAD-PC.example.org")[1])
+        call("PUT", "/api/endpoints/quad-pc", {"displays": [{"output": "out-1", "part": {"cols": 2, "rows": 2, "index": k}} for k in (1, 2, 3, 4)]})
+        crop = next(o for o in call("GET", "/api/layout")["outputs"] if o["id"] == "out-1")["crop"]
+        ndi = {"id": "cable", "name": "Cable", "type": "ndi", "ndiName": "BOX9 (HDMI)", "rect": crop, "fit": "stretch"}
+        call("PUT", "/api/layout", {"sources": [ndi]})
+        r = quad()
+        check(r["direct"] is False and not any("direct" in d or "directWhy" in d for d in r["displays"]), "off unless it's switched on")
+        call("PUT", "/api/endpoints/quad-pc", {"direct": True})
+        r = quad()
+        first = [d.get("direct", {}).get("layers", [{}])[0] for d in r["displays"]]
+        check(r["direct"] is True and [y.get("crop", {}).get("x") for y in first] == [0, 0.5, 0, 0.5] and all(y.get("stream") == "BOX9 (HDMI)" for y in first)
+              and all(d["stream"].endswith("(Mosaic_Output_01)") for d in r["displays"]),
+              f"one input across it: each screen its quarter of that input, with the engine's stream to go back to ({first[1]})")
+        r = call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": []})
+        check(r["endpoint"]["direct"] is True and "direct" in r["displays"][3], "the check-in says the same")
+        call("PUT", "/api/layout", {"sources": [ndi, {"id": "over", "name": "Logo", "type": "solid", "color": [1, 0, 0, 1], "rect": {"x": crop["x"], "y": crop["y"], "w": 200, "h": 200}}]})
+        r = quad()
+        check(not any("direct" in d for d in r["displays"]) and all("Logo" in d["directWhy"] for d in r["displays"]), f"something else over one screen: all four show the engine's picture ({r['displays'][3].get('directWhy')})")
+        call("PUT", "/api/layout", {"sources": [ndi]})
+        call("PUT", "/api/endpoints/quad-pc", {"flashTest": True})
+        check(not any("direct" in d for d in quad()["displays"]), "and so they do for the flash test")
+        call("PUT", "/api/endpoints/quad-pc", {"flashTest": False, "direct": False})
+        call("PUT", "/api/layout", {"sources": before})
+        check("direct" not in next(e for e in call("GET", "/api/layout")["endpoints"] if e["id"] == "quad-pc"), "switched off again, it isn't saved")
         # Identify: the PC's screens show their numbers for a while; not saved with the layout.
         r = call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": []})
         check(r["endpoint"]["identify"] is False, "identify is off unless asked for")
@@ -1056,6 +1083,11 @@ print("graphics cards slowed down by heat are noticed:", flush=True)
 tt = subprocess.run([args.engine, "--heat-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in tt.stdout.splitlines()), end="", flush=True)
 check(tt.returncode == 0 and "all passed" in tt.stdout, "why a card was slowed down and for how much of the last ten minutes; and this machine's cards are read, or it says why not")
+
+print("which screens can take their inputs themselves:", flush=True)
+dd = subprocess.run([args.engine, "--direct-self-test"], capture_output=True, text=True, timeout=60)
+print("".join("  " + line + "\n" for line in dd.stdout.splitlines()), end="", flush=True)
+check(dd.returncode == 0 and "all passed" in dd.stdout, "only screens showing nothing but NDI streams, each with the right part of the right one")
 
 print("the history records what happened:", flush=True)
 hh = subprocess.run([args.engine, "--history-self-test"], capture_output=True, text=True, timeout=60)

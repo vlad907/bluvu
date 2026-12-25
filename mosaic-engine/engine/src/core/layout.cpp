@@ -324,6 +324,7 @@ void to_json(json& j, const Endpoint& e) {
     if (e.plainScaling) j["plainScaling"] = true;
     if (!e.compensate) j["compensate"] = false;
     if (!e.ndiReceive.empty()) j["ndiReceive"] = e.ndiReceive;
+    if (e.direct) j["direct"] = true;
 }
 
 void from_json(const json& j, Endpoint& e) {
@@ -334,6 +335,7 @@ void from_json(const json& j, Endpoint& e) {
     e.flashTest = j.value("flashTest", e.flashTest);
     e.plainScaling = j.value("plainScaling", e.plainScaling);
     e.compensate = j.value("compensate", e.compensate);
+    e.direct = j.value("direct", e.direct);
     if (j.contains("ndiReceive") && j["ndiReceive"].is_string()) {
         // Only the modes there are; anything else leaves the PC as it is set.
         std::string mode = j["ndiReceive"].get<std::string>();

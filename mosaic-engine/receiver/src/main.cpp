@@ -8,8 +8,10 @@
 
 #include <csignal>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
+#include <mutex>
 #include <thread>
 
 #ifdef _WIN32
@@ -29,6 +31,188 @@ namespace {
 
 std::atomic<bool> g_quit{false};
 void onSignal(int) { g_quit = true; }
+
+// The inputs taken straight from the network (docs/RECEIVER.md, "Straight from the inputs"). Several
+// receivers at once, each on made-up streams. The engine's picture is plain blue here, so what the
+// screens show says where it came from.
+bool directSelfTest() {
+    std::vector<std::pair<bool, std::string>> results;
+    std::mutex m;
+    auto check = [&](bool cond, const std::string& what) {
+        std::lock_guard lock(m);
+        results.push_back({cond, what});
+    };
+    const uint32_t kEngine = 0x1040C0;
+    const json engine = {{"width", 64}, {"height", 36}, {"fps", 30}, {"colour", 0xFF000000u | kEngine}, {"delayMs", 40}};
+    auto input = [](json extra) {
+        json j = {{"width", 64}, {"height", 36}, {"fps", 59.94}, {"jitterMs", 6}};
+        if (!extra.is_null()) j.update(extra);
+        return j;
+    };
+    // A 2 x 2. `layers(i)`: what screen i takes itself (null: nothing).
+    auto wall = [&](const std::function<json(int)>& layers, double fps = 30) {
+        json cfg = {{"probe", true}, {"displays", json::array()}};
+        for (int i = 0; i < 4; ++i) {
+            json d = {{"index", i + 1}, {"stream", "synthetic"}, {"synthetic", engine}, {"window", {{"x", i * 1920}, {"y", 0}, {"w", 1920}, {"h", 1080}}}};
+            if (json l = layers(i); !l.is_null()) d["direct"] = {{"fps", fps}, {"delayMs", 130}, {"layers", l}};
+            cfg["displays"].push_back(d);
+        }
+        return cfg;
+    };
+    auto quarter = [](int i) { return json{{"x", (i % 2) * 0.5}, {"y", (i / 2) * 0.5}, {"w", 0.5}, {"h", 0.5}}; };
+    auto set = [](Receiver& r, const json& cfg) {
+        ReceiverConfig c;
+        from_json(cfg, c);
+        r.setConfig(c);
+    };
+    using Colours = std::vector<uint32_t>;
+    auto colours = [](const json& s) { return s.value("probe", Colours{}); };
+    auto sleep = [](double s) { std::this_thread::sleep_for(std::chrono::duration<double>(s)); };
+    // Looks for `s` seconds and counts screens seen black (which must never happen once it plays).
+    auto watch = [&](Receiver& r, double s) {
+        int black = 0;
+        for (auto end = Clock::now() + std::chrono::duration<double>(s); Clock::now() < end; sleep(0.02))
+            for (uint32_t c : colours(r.status())) black += c == 0;
+        return black;
+    };
+    // Each screen's colour, in most of three looks: the white bar that runs through every made-up
+    // stream is at the centre now and then.
+    auto shows = [&](Receiver& r, const Colours& want) {
+        Colours hits(want.size(), 0);
+        for (int k = 0; k < 3; ++k, sleep(0.1)) {
+            const Colours now = colours(r.status());
+            for (size_t i = 0; i < want.size() && i < now.size(); ++i) hits[i] += now[i] == want[i];
+        }
+        return std::all_of(hits.begin(), hits.end(), [](uint32_t n) { return n >= 2; });
+    };
+    auto from = [](const json& s, size_t i) { return s["displays"][i].value("source", ""); };
+
+    std::vector<std::thread> tests;
+    // One input across the 2 x 2, on a wall like the bar's: the top two a refresh late, the bottom
+    // two held back by hand.
+    tests.emplace_back([&] {
+        Receiver r([](std::string&) { return createHeadlessPresenter(60.0, {1, 1, 0, 0}); });
+        json cfg = wall([&](int i) { return json::array({{{"stream", "synthetic"}, {"synthetic", input({{"quadrants", true}})}, {"crop", quarter(i)}}}); });
+        cfg["displays"][2]["hold"] = cfg["displays"][3]["hold"] = 1;
+        set(r, cfg);
+        sleep(0.8);
+        json s = r.status();
+        check(from(s, 0) == "server" && shows(r, Colours(4, kEngine)), "2x2: starts on the engine's picture");
+        int black = watch(r, 3);
+        json a = r.status();
+        sleep(4);
+        s = r.status();
+        const double fps = (s["displays"][0].value("framesShown", 0) - a["displays"][0].value("framesShown", 0)) / 4.0;
+        check(from(s, 0) == "direct" && from(s, 3) == "direct" && shows(r, Colours{0xFF0000, 0x00FF00, 0x0000FF, 0xFFFFFF}), "then each screen shows its quarter of the input itself");
+        check(black == 0, "and none was black on the way");
+        check(s["displays"][0].value("heldRefreshes", -1) == 0 && s["displays"][2].value("heldRefreshes", -1) == 1 && s.value("screenSpreadNowMs", 99.0) < 4,
+              "the hold-back set by hand still applies: all four together (" + std::to_string(s.value("screenSpreadNowMs", 99.0)) + " ms apart)");
+        check(std::fabs(fps - 30) < 1.1, "a 59.94 input on a 30 fps canvas is shown at 30 (" + std::to_string(fps) + ")");
+        check(s.value("windowPresentsPerS", 999.0) < 125, "and the screens are redrawn no more often than with the engine's picture (" + std::to_string(s.value("windowPresentsPerS", 0.0)) + "/s)");
+        check(s.value("windowRebuilds", 0) == 1, "without making the windows again");
+        set(r, wall([](int) { return json(); }));
+        black = watch(r, 1.5);
+        s = r.status();
+        check(!s["displays"][0].contains("source") && shows(r, Colours(4, kEngine)) && black == 0, "switched off: back on the engine's picture, none black");
+    });
+    // Four inputs, one a screen, measured hold-back, at 60; a small one over the first.
+    tests.emplace_back([&] {
+        Receiver r([](std::string&) { return createHeadlessPresenter(60.0, {1, 1, 0, 0}); });
+        const Colours want = {0xAA0011, 0x00AA22, 0x1133AA, 0xAAAA33};
+        auto four = [&](const Colours& c) {
+            return wall([&, c](int i) {
+                json l = json::array({{{"stream", "synthetic"}, {"synthetic", input({{"width", 640}, {"height", 360}, {"colour", 0xFF000000u | c[static_cast<size_t>(i)]}})}}});
+                return l;
+            }, 60);
+        };
+        set(r, four(want));
+        sleep(7);
+        json a = r.status();
+        sleep(4);
+        json s = r.status();
+        bool even = true, fast = true;
+        for (size_t i = 0; i < 4; ++i) {
+            fast = fast && s["displays"][i].value("framesShown", 0) - a["displays"][i].value("framesShown", 0) >= 4 * 58;
+            even = even && from(s, i) == "direct" && s["displays"][i]["layers"][0].value("late", 99) - a["displays"][i]["layers"][0].value("late", 0) <= 2;
+        }
+        check(fast && even, "four inputs with 6 ms of jitter, at 60: every screen gets its own, evenly");
+        check(s["displays"][2].value("heldRefreshes", -1) == 1 && s.value("screenSpreadNowMs", 99.0) < 8, "different inputs, and the screens are still lined up by measuring");
+        // Back to the engine's picture, which takes 6 s to arrive.
+        json back = wall([](int) { return json(); });
+        const double soon = std::chrono::duration<double>(Clock::now() - SyntheticInput::epoch()).count();
+        for (auto& d : back["displays"]) d["synthetic"].update({{"stallAtS", soon - 1}, {"stallForS", 7.0}});
+        set(r, back);
+        int dark = watch(r, 5);
+        const bool stayed = colours(r.status()) != Colours(4, kEngine);
+        dark += watch(r, 2.5);
+        check(stayed && dark == 0 && shows(r, Colours(4, kEngine)), "the engine's picture is slow to come back: the inputs stay on until it does");
+        // Other inputs: what was there stays until they are.
+        const Colours next = {0x770011, 0x007722, 0x113377, 0x777733};
+        set(r, four(next));
+        int black = watch(r, 2);
+        s = r.status();
+        check(from(s, 0) == "direct" && shows(r, next) && black == 0, "other inputs chosen: straight over to them, no screen black");
+    });
+    // An input that stops for 4 s: the engine's picture (which would show the fallback image) takes
+    // over, and the input comes back on its own.
+    tests.emplace_back([&] {
+        Receiver r([](std::string&) { return createHeadlessPresenter(60.0); });
+        const double soon = std::chrono::duration<double>(Clock::now() - SyntheticInput::epoch()).count();
+        set(r, wall([&](int i) {
+            json l = {{"colour", 0xFFAA0000u + static_cast<unsigned>(i)}};
+            if (i == 3) l.update({{"stallAtS", soon + 4}, {"stallForS", 4.0}});
+            return json::array({{{"stream", "synthetic"}, {"synthetic", input(l)}}});
+        }));
+        sleep(3.5);
+        const bool before = from(r.status(), 3) == "direct";
+        int black = watch(r, 4);
+        json s = r.status();
+        check(before && from(s, 0) == "server" && from(s, 3) == "server" && shows(r, Colours(4, kEngine)) && black == 0,
+              "one input stops: all four screens go to the engine's picture together, none black (" + std::string(before ? "direct" : "not direct") + " before, " + from(s, 0) + " after, black " + std::to_string(black) + ")");
+        check(s.value("directFallbacks", 0) == 1 && !s["displays"][3].value("sourceNote", "").empty(), "and it says why: " + s["displays"][3].value("sourceNote", ""));
+        black = watch(r, 13);
+        s = r.status();
+        check(from(s, 0) == "direct" && from(s, 3) == "direct" && s.value("directFallbacks", 0) == 1 && black == 0, "the input is back: the screens take it again by themselves");
+    });
+    // An input this PC can't reach, and a PC with one screen that only the engine can fill.
+    tests.emplace_back([&] {
+        Receiver r([](std::string&) { return createHeadlessPresenter(60.0); });
+        json cfg = wall([&](int i) {
+            return json::array({{{"stream", "synthetic"}, {"synthetic", i == 3 ? input({{"stallAtS", 0.0}, {"stallForS", 1e6}}) : input({})}}});
+        });
+        set(r, cfg);
+        int black = (sleep(1), watch(r, 3));
+        json s = r.status();
+        check(from(s, 0) == "server" && shows(r, Colours(4, kEngine)) && black == 0 && s["displays"][0].value("framesShown", 0) > 80, "an input that never arrives: the engine's picture stays, moving");
+        cfg = wall([&](int i) { return i == 3 ? json() : json::array({{{"stream", "synthetic"}, {"synthetic", input({{"colour", 0xFF208020u}})}}}); });
+        set(r, cfg);
+        sleep(3);
+        s = r.status();
+        check(from(s, 0) == "direct" && !s["displays"][3].contains("source") && shows(r, {0x208020, 0x208020, 0x208020, kEngine}) && s["displays"][3].value("fps", 0.0) > 25,
+              "three screens on their inputs, the fourth on the engine's stream, all moving");
+    });
+    for (auto& t : tests) t.join();
+
+    // A 60 fps source whose frames come up to 90 ms late, then all at once: due evenly all the same.
+    SourceClock clock;
+    int64_t worst = 0, before = 0;
+    for (int i = 1; i <= 1200; ++i) {
+        const int64_t stamp = 5000000 + i * 16667, late = i % 60 < 6 ? (6 - i % 60) * 15000 : 0;
+        const int64_t at = clock.onTimeUs(stamp + 700000000 + 3000 + late, stamp * 10);
+        if (i > 60) worst = std::max(worst, static_cast<int64_t>(std::llabs(at - before - 16667)));
+        before = at;
+    }
+    check(worst < 100, "a source that pauses and catches up is taken as due evenly");
+    SourceClock none;
+    check(none.onTimeUs(1000, 0) == 1000 && none.onTimeUs(18000, 0) == 18000 && none.onTimeUs(40000, 0) == 40000, "one that stamps nothing is taken as it arrives");
+
+    bool ok = true;
+    for (auto& [good, what] : results) {
+        std::cout << (good ? "  ok   " : "  FAIL ") << what << "\n";
+        ok = ok && good;
+    }
+    return ok;
+}
 
 // Four synthetic streams arriving differently: on time, late with jitter, dropping frames,
 // and one that stalls for half a second. The in-step displays must show the same frame.
@@ -341,6 +525,8 @@ int selfTest(double seconds) {
         std::cout << "engine-clock show times: " << after.size() << " frames, median " << med << " ms after due\n";
         check(after.size() > 20 && med > -2 && med < 42, "frames' show times on the engine's clock are their due time (within two refreshes)");
     }
+    std::cout << "inputs taken straight from the network:\n";
+    ok = directSelfTest() && ok;
     // Identify: each display shows a still picture with its number instead of a stream.
     {
         IdentifyOptions o;
@@ -421,6 +607,7 @@ int main(int argc, char** argv) {
         else if (a == "--config") configFile = next();
         else if (a == "--headless") headless = true;
         else if (a == "--software-gpu") software = true;
+        else if (a == "--direct-self-test") return directSelfTest() ? 0 : 1;
         else if (a == "--self-test") return selfTest(i + 1 < argc && argv[i + 1][0] != '-' ? std::stod(next()) : 5.0);
         else {
             std::cout << "usage: mosaic_receiver [--port N] [--host ADDR] [--config FILE] [--headless] [--software-gpu] | --self-test [SECONDS]\n";

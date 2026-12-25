@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -887,6 +888,7 @@ def assign_mosaic_to_panels():
 # --------------------------------------------------------------------------
 
 ENDPOINT_INTERVAL = 5  # seconds between check-ins
+DIRECT_INTERVAL = 0.5  # seconds between looks at the displays, when this PC takes inputs itself
 endpoint_state = {"endpoint": None, "error": None, "last_ok": None, "displays": [], "receiver_update": ""}
 
 
@@ -1404,6 +1406,8 @@ def receiver_displays(displays):
             slot["crop"] = d["crop"]
         if isinstance(d.get("hold"), int):  # held back this many refreshes, set by hand in the editor
             slot["hold"] = d["hold"]
+        if d.get("direct"):  # the inputs it can take itself instead of the engine's picture ("stream" stays the way back)
+            slot["direct"] = d["direct"]
         out.append(slot)
     return out
 
@@ -1690,6 +1694,21 @@ def endpoint_checkin():
         sync_endpoint(endpoint_state["displays"])
 
 
+def follow_displays(seconds):
+    """Waits until the next check-in. A PC that takes inputs straight from the network looks after its
+    displays meanwhile: an input changed in the editor has to get here at once, since it doesn't come
+    with the engine's picture any more."""
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        time.sleep(max(0.0, min(DIRECT_INTERVAL, until - time.monotonic())))
+        if not (endpoint_state["endpoint"] or {}).get("direct") or not receiver_mode() or paused_seconds():
+            continue
+        reply = mosaic_get("/api/endpoints/displays?host=" + urllib.parse.quote(socket.gethostname()))
+        if isinstance(reply, dict) and isinstance(reply.get("displays"), list) and reply["displays"] != endpoint_state["displays"]:
+            endpoint_state["displays"] = reply["displays"]
+            sync_receiver(reply["displays"])
+
+
 def endpoint_loop():
     while state["phase"] != "running":  # after the startup sequence
         time.sleep(1)
@@ -1699,7 +1718,11 @@ def endpoint_loop():
         except Exception:
             log.exception("Endpoint check-in failed")
         # Just paused or started again: tell the engine right away, someone is waiting for it.
-        time.sleep(1 if endpoint_state.pop("hurry", False) else ENDPOINT_INTERVAL)
+        try:
+            follow_displays(1 if endpoint_state.pop("hurry", False) else ENDPOINT_INTERVAL)
+        except Exception:
+            log.exception("Looking after the displays failed")
+            time.sleep(1)
 
 
 # --------------------------------------------------------------------------

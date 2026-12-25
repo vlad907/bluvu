@@ -209,6 +209,10 @@ struct Endpoint {
     // settings say (NDI's default is reliable UDP); "rudp", "multitcp", "udp" or "tcp" set it
     // for the receiver alone.
     std::string ndiReceive;
+    // Mosaic Receiver: screens that show nothing but NDI streams take those from the network
+    // themselves, instead of the picture this engine makes of them (core/direct_view.hpp). They go
+    // back to the engine's picture by themselves whenever that is needed.
+    bool direct = false;
     std::vector<EndpointDisplay> displays;
 };
 

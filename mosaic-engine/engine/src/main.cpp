@@ -7,6 +7,7 @@
 //   mosaic_engine --history-self-test   # the events the history records from successive snapshots
 //   mosaic_engine --heat-self-test      # NVIDIA cards' heat and throttling, and the summary made from them
 //   mosaic_engine --pacer-self-test     # which frame of an unevenly arriving stream each canvas frame shows
+//   mosaic_engine --direct-self-test    # which screens can take their inputs straight from the network
 //   mosaic_engine --net-self-test       # the network adapters' counters, and the rates made from them
 #include <atomic>
 #include <csignal>
@@ -30,6 +31,7 @@
 namespace mosaic {
 int audioSelfTest();  // audio/audio_selftest.cpp
 int gpuChoiceSelfTest();  // core/gpu_choice_selftest.cpp
+int directViewSelfTest();  // core/direct_view_selftest.cpp
 int historySelfTest();  // core/history_selftest.cpp
 int netSelfTest();      // util/net_usage.cpp
 int pacerSelfTest();  // io/frame_pacer_selftest.cpp
@@ -52,6 +54,7 @@ struct Options {
     bool softwareGpu = false;
     bool audioSelfTest = false;
     bool gpuSelfTest = false;
+    bool directSelfTest = false;
     bool historySelfTest = false;
     bool netSelfTest = false;
     bool pacerSelfTest = false;
@@ -79,6 +82,7 @@ Options parse(int argc, char** argv) {
         else if (a == "--software-gpu") o.softwareGpu = true;
         else if (a == "--audio-self-test") o.audioSelfTest = true;
         else if (a == "--gpu-self-test") o.gpuSelfTest = true;
+        else if (a == "--direct-self-test") o.directSelfTest = true;
         else if (a == "--history-self-test") o.historySelfTest = true;
         else if (a == "--net-self-test") o.netSelfTest = true;
         else if (a == "--pacer-self-test") o.pacerSelfTest = true;
@@ -111,6 +115,7 @@ int main(int argc, char** argv) {
     }
     if (opt.audioSelfTest) return audioSelfTest();
     if (opt.gpuSelfTest) return gpuChoiceSelfTest();
+    if (opt.directSelfTest) return directViewSelfTest();
     if (opt.historySelfTest) return historySelfTest();
     if (opt.netSelfTest) return netSelfTest();
     if (opt.pacerSelfTest) return pacerSelfTest();

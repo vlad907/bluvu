@@ -41,6 +41,15 @@ std::string localTime(std::chrono::system_clock::time_point t) {
 // display can't be measured.
 constexpr uint64_t kUntimed = 150;
 
+// Pictures of inputs taken straight from the network have no engine frame id. All those picked in
+// the same pass get the same number, with this bit set, so that displays can still be compared
+// with each other and never with one showing an engine frame.
+constexpr uint64_t kDirectId = 1ull << 62;
+static bool isDirect(uint64_t id) { return id & kDirectId; }
+
+// An input that sent nothing for this long has stopped: the engine's picture takes over.
+constexpr auto kDirectLost = std::chrono::milliseconds(1500);
+
 static WindowSpec rectFrom(const json& j, WindowSpec def) {
     if (!j.is_object()) return def;
     return {j.value("x", def.x), j.value("y", def.y), j.value("w", def.w), j.value("h", def.h)};
@@ -73,13 +82,31 @@ void from_json(const json& j, ReceiverConfig& c) {
         dc.hold = std::clamp(d.value("hold", -1), -1, kPictureHistory - 2);
         dc.synthetic = d.value("synthetic", json::object());
         dc.identify = d.value("identify", json::object());
+        if (d.contains("direct") && d.at("direct").is_object()) {
+            const auto& di = d.at("direct");
+            dc.directFps = std::clamp(di.value("fps", dc.directFps), 1.0, 240.0);
+            dc.directDelayMs = std::clamp(di.value("delayMs", dc.directDelayMs), 0, 1500);
+            dc.directGpuDecode = di.value("gpuDecode", false);
+            for (auto& y : di.value("layers", json::array())) {
+                DirectLayer l;
+                l.stream = y.value("stream", "");
+                l.synthetic = y.value("synthetic", json::object());
+                l.x = std::clamp(y.value("x", 0.0), 0.0, 1.0), l.y = std::clamp(y.value("y", 0.0), 0.0, 1.0);
+                l.w = std::clamp(y.value("w", 1.0), 0.0, 1.0 - l.x), l.h = std::clamp(y.value("h", 1.0), 0.0, 1.0 - l.y);
+                const json cr = y.value("crop", json::object());
+                l.cx = std::clamp(cr.value("x", 0.0), 0.0, 0.999), l.cy = std::clamp(cr.value("y", 0.0), 0.0, 0.999);
+                l.cw = std::clamp(cr.value("w", 1.0), 0.001, 1.0 - l.cx), l.ch = std::clamp(cr.value("h", 1.0), 0.001, 1.0 - l.cy);
+                if (l.stream.empty() || l.w <= 0 || l.h <= 0) continue;
+                dc.direct.push_back(l);
+            }
+        }
         c.displays.push_back(dc);
     }
 }
 
 json to_json(const ReceiverConfig& c) {
     json displays = json::array();
-    for (auto& d : c.displays)
+    for (auto& d : c.displays) {
         displays.push_back({{"index", d.index},
                             {"stream", d.stream},
                             {"label", d.label},
@@ -89,29 +116,38 @@ json to_json(const ReceiverConfig& c) {
                             {"hold", d.hold},
                             {"synthetic", d.synthetic},
                             {"identify", d.identify}});
+        if (d.direct.empty()) continue;
+        json layers = json::array();
+        for (auto& l : d.direct) {
+            layers.push_back({{"stream", l.stream}, {"x", l.x}, {"y", l.y}, {"w", l.w}, {"h", l.h}, {"crop", {{"x", l.cx}, {"y", l.cy}, {"w", l.cw}, {"h", l.ch}}}});
+            if (!l.synthetic.empty()) layers.back()["synthetic"] = l.synthetic;
+        }
+        displays.back()["direct"] = {{"fps", d.directFps}, {"delayMs", d.directDelayMs}, {"gpuDecode", d.directGpuDecode}, {"layers", layers}};
+    }
     return {{"displays", displays}, {"lagFrames", c.lagFrames}, {"lostAfterMs", c.lostAfterMs}, {"flashTest", c.flashTest}, {"plainScaling", c.plainScaling}, {"compensate", c.compensate}, {"bufferMs", c.bufferMs}};
 }
 
+static std::unique_ptr<FrameInput> makeSynthetic(const json& o) {
+    SyntheticOptions s;
+    s.width = o.value("width", s.width);
+    s.height = o.value("height", s.height);
+    s.fps = o.value("fps", s.fps);
+    s.delayMs = o.value("delayMs", s.delayMs);
+    s.jitterMs = o.value("jitterMs", s.jitterMs);
+    s.dropEvery = o.value("dropEvery", s.dropEvery);
+    s.stallAtS = o.value("stallAtS", s.stallAtS);
+    s.stallForS = o.value("stallForS", s.stallForS);
+    s.stallLate = o.value("stallLate", s.stallLate);
+    s.colour = o.value("colour", s.colour);
+    s.quadrants = o.value("quadrants", s.quadrants);
+    s.as = o.value("as", s.as);
+    s.sends = o.value("sends", s.sends);
+    s.wrongConnects = o.value("wrongConnects", s.wrongConnects);
+    return std::make_unique<SyntheticInput>(s);
+}
+
 static std::unique_ptr<FrameInput> makeInput(const DisplayConfig& d, std::string& error) {
-    if (d.stream == "synthetic") {
-        const json& o = d.synthetic;
-        SyntheticOptions s;
-        s.width = o.value("width", s.width);
-        s.height = o.value("height", s.height);
-        s.fps = o.value("fps", s.fps);
-        s.delayMs = o.value("delayMs", s.delayMs);
-        s.jitterMs = o.value("jitterMs", s.jitterMs);
-        s.dropEvery = o.value("dropEvery", s.dropEvery);
-        s.stallAtS = o.value("stallAtS", s.stallAtS);
-        s.stallForS = o.value("stallForS", s.stallForS);
-        s.stallLate = o.value("stallLate", s.stallLate);
-        s.colour = o.value("colour", s.colour);
-        s.quadrants = o.value("quadrants", s.quadrants);
-        s.as = o.value("as", s.as);
-        s.sends = o.value("sends", s.sends);
-        s.wrongConnects = o.value("wrongConnects", s.wrongConnects);
-        return std::make_unique<SyntheticInput>(s);
-    }
+    if (d.stream == "synthetic") return makeSynthetic(d.synthetic);
     if (d.stream == "identify") {
         // Drawn at half the window's size (sharp enough for big letters, a quarter of the memory).
         const json& o = d.identify;
@@ -134,6 +170,11 @@ static std::unique_ptr<FrameInput> makeInput(const DisplayConfig& d, std::string
         return std::make_unique<IdentifyInput>(s);
     }
     return createNdiInput(d.stream, error);
+}
+
+// Frames a stream's queue keeps: its delay's worth at up to 60 fps, plus the usual few.
+static size_t roomFor(int delayMs, const mosaic::FramePacer& pacer) {
+    return static_cast<size_t>(3 + pacer.held()) + static_cast<size_t>(std::ceil(delayMs * 60.0 / 1000.0));
 }
 
 Receiver::Receiver(PresenterFactory factory) : factory_(std::move(factory)), thread_([this] { loop(); }) {}
@@ -171,61 +212,224 @@ void Receiver::loop() {
         {
             std::unique_lock lock(configMutex_);
             if (configDirty_) {
-                ReceiverConfig c = config_;
+                wanted_ = config_;
                 configDirty_ = false;
                 lock.unlock();
-                apply(c);
+                wantedNew_ = true;
+                wantedAt_ = Clock::now();
+                retryAt_ = {};
+                retryWait_ = std::chrono::seconds(10);
             }
         }
+        steer();
         auto waitStart = Clock::now();
         presenter_->waitForRefresh();
         waitMs_ = std::chrono::duration<double, std::milli>(Clock::now() - waitStart).count();
         frame();
     }
     streams_.clear();
+    warming_.clear();
+    closing_.clear();
     presenter_.reset();
 }
 
-// New displays: inputs for streams that are still used carry on (no reconnect); windows are rebuilt.
-void Receiver::apply(const ReceiverConfig& c) {
-    std::vector<Stream> next;
-    displayStream_.clear();
+bool Receiver::wantsDirect(const ReceiverConfig& c) {
+    return std::any_of(c.displays.begin(), c.displays.end(), [](auto& d) { return !d.direct.empty(); });
+}
+
+// The streams the displays need, with those that can taking their inputs themselves or not.
+std::vector<Receiver::Need> Receiver::needs(const ReceiverConfig& c, bool direct) {
+    std::vector<Need> out;
     for (auto& d : c.displays) {
+        if (direct && !d.direct.empty()) {
+            for (auto& l : d.direct) out.push_back({"direct:" + (l.stream == "synthetic" ? "synthetic:" + l.synthetic.dump() : l.stream), &d, &l});
+            continue;
+        }
         std::string key = d.stream == "synthetic" ? "synthetic:" + d.synthetic.dump()
                           : d.stream == "identify" ? "identify:" + std::to_string(d.index) + ":" + std::to_string(d.window.w) + "x" + std::to_string(d.window.h) + d.identify.dump()
                           : d.stream;
-        auto have = std::find_if(next.begin(), next.end(), [&](auto& s) { return s.name == key; });
+        out.push_back({key, &d, nullptr});
+    }
+    return out;
+}
+
+Receiver::Stream Receiver::connect(const Need& n, int bufferMs) {
+    Stream s;
+    s.name = n.key;
+    s.direct = n.layer != nullptr;
+    if (n.layer) {
+        s.delayMs = n.display->directDelayMs;
+        s.input = n.layer->stream == "synthetic" ? makeSynthetic(n.layer->synthetic) : createNdiInput(n.layer->stream, s.error, n.display->directGpuDecode);
+    } else if (!n.display->stream.empty()) {
+        s.input = makeInput(*n.display, s.error);
+    } else {
+        s.error = "no stream assigned";
+    }
+    if (s.input) s.input->queue().setCapacity(roomFor(s.direct ? s.delayMs : bufferMs, s.pacer));
+    return s;
+}
+
+Receiver::Stream* Receiver::find(const std::string& key) {
+    for (auto* list : {&streams_, &warming_})
+        for (auto& s : *list)
+            if (s.name == key) return &s;
+    return nullptr;
+}
+
+// Connects to what isn't connected yet, off screen.
+void Receiver::warm(const std::vector<Need>& list) {
+    for (auto& n : list)
+        if (!find(n.key)) warming_.push_back(connect(n, wanted_.bufferMs));
+}
+
+// Whether every one of these has a picture to show right now.
+bool Receiver::ready(const std::vector<Need>& list, std::string* missing) {
+    const auto now = Clock::now();
+    // A PC's other screens, which only ever show the engine's streams, don't hold these up.
+    const bool some = std::any_of(list.begin(), list.end(), [](auto& n) { return !n.display->direct.empty(); });
+    for (auto& n : list) {
+        if (some && n.display->direct.empty()) continue;
+        Stream* s = find(n.key);
+        bool ok = false;
+        if (s && s->input) {
+            const auto& q = s->input->queue();
+            const bool still = n.display->stream == "identify" || n.display->stream == "blank";
+            const bool fresh = q.received() > 0 && (still || now - q.lastArrival() < kDirectLost);
+            if (n.layer) ok = fresh && q.dueAt(now - std::chrono::milliseconds(s->delayMs)).second > 0;
+            else ok = fresh && (still || now - q.firstArrival() > std::chrono::milliseconds(wanted_.bufferMs + 50));
+        }
+        if (ok) continue;
+        if (missing) *missing = n.layer ? n.layer->stream : n.display->stream;
+        return false;
+    }
+    return true;
+}
+
+// Closing an NDI connection can take a tenth of a second: not while the screens wait.
+void Receiver::discard(std::vector<Stream> old) {
+    std::erase_if(closing_, [](auto& f) { return f.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    std::erase_if(old, [](auto& s) { return !s.input; });
+    if (old.empty()) return;
+    auto held = std::make_shared<std::vector<Stream>>(std::move(old));
+    closing_.push_back(std::async(std::launch::async, [held] { held->clear(); }));
+}
+
+// Decides, every pass, what the displays show: what was last asked for, from the inputs themselves
+// where that is wanted and works, else from the engine.
+void Receiver::steer() {
+    const auto now = Clock::now();
+    const bool want = wantsDirect(wanted_);
+    if (wantedNew_) {
+        if (!want && !direct_) {
+            // Nothing but the engine's streams, before and after: at once, as always.
+            wantedNew_ = false;
+            apply(wanted_, false);
+            return;
+        }
+        // What is on screen stays until the new picture is there, the inputs' own if they come soon.
+        const auto waited = now - wantedAt_;
+        const auto own = needs(wanted_, true), engine = needs(wanted_, false);
+        if (want) warm(own);
+        warm(engine);
+        const bool first = active_.displays.empty();
+        // An input still playing beats a black screen while the engine's picture is slow to come.
+        const auto patience = direct_ && ready(needs(active_, true)) ? std::chrono::seconds(15) : std::chrono::seconds(4);
+        const bool ownReady = want && !first && ready(own);
+        if (!ownReady && !first && waited < patience && !(ready(engine) && (!want || waited > std::chrono::milliseconds(1500)))) return;
+        wantedNew_ = false;
+        readySince_ = {};
+        directNote_ = "waiting for its inputs";
+        apply(wanted_, ownReady);
+        return;
+    }
+    if (!want) return;
+    std::string missing;
+    if (direct_) {
+        if (ready(needs(active_, true), &missing)) {
+            if (!warming_.empty()) discard(std::move(warming_)), warming_.clear();  // all is well: let go of the engine's picture
+            if (now - directSince_ > std::chrono::minutes(2)) retryWait_ = std::chrono::seconds(10);
+            return;
+        }
+        warm(needs(active_, false));
+        if (!ready(needs(active_, false))) return;  // nothing better to show
+        directNote_ = missing + " stopped arriving here";
+        ++directFallbacks_;
+        std::cerr << "[receiver] " << localTime() << " " << directNote_ << ": showing the media server's picture; trying again in " << retryWait_.count() << " s\n";
+        retryAt_ = now + retryWait_;
+        retryWait_ = std::min(retryWait_ * 2, std::chrono::seconds(300));
+        readySince_ = {};
+        apply(active_, false);
+        return;
+    }
+    if (now < retryAt_) return;
+    const auto own = needs(active_, true);
+    warm(own);
+    if (!ready(own, &missing)) {
+        readySince_ = {};
+        directNote_ = "waiting for " + missing;
+        return;
+    }
+    if (readySince_ == Clock::time_point{}) readySince_ = now;
+    if (now - readySince_ >= std::chrono::seconds(1)) apply(active_, true);
+}
+
+// New displays: inputs for streams that are still used carry on (no reconnect); windows are rebuilt
+// if the screens changed. `direct`: the displays that can show their inputs themselves do.
+void Receiver::apply(const ReceiverConfig& given, bool direct) {
+    const ReceiverConfig c = given;  // it may be active_, which changes below
+    std::vector<Stream> next;
+    displayStream_.clear();
+    displayLayers_.assign(c.displays.size(), {});
+    for (auto& n : needs(c, direct)) {
+        auto have = std::find_if(next.begin(), next.end(), [&](auto& s) { return s.name == n.key; });
         if (have == next.end()) {
-            Stream s;
-            s.name = key;
-            auto old = std::find_if(streams_.begin(), streams_.end(), [&](auto& o) { return o.name == key && o.input; });
-            if (old != streams_.end()) s = std::move(*old);
-            else if (!d.stream.empty()) s.input = makeInput(d, s.error);
-            else s.error = "no stream assigned";
-            next.push_back(std::move(s));
+            Stream* old = find(n.key);
+            next.push_back(old && old->input ? std::move(*old) : connect(n, c.bufferMs));
+            next.back().name = n.key;
+            next.back().delayMs = n.layer ? n.display->directDelayMs : 0;
             have = next.end() - 1;
         }
-        displayStream_.push_back(static_cast<int>(have - next.begin()));
+        const int index = static_cast<int>(have - next.begin());
+        const size_t display = static_cast<size_t>(n.display - c.displays.data());
+        if (displayStream_.size() <= display) displayStream_.push_back(index);
+        if (n.layer) displayLayers_[display].push_back(index);
     }
+    // Not on screen now: what a change back or forth still needs is kept connected, the rest let go.
+    std::vector<Stream> keep, old;
+    const auto later = !direct && wantsDirect(c) && Clock::now() >= retryAt_ ? needs(c, true) : std::vector<Need>{};
+    for (auto* list : {&streams_, &warming_})
+        for (auto& s : *list) {
+            if (!s.input) continue;
+            bool wanted = std::any_of(later.begin(), later.end(), [&](auto& n) { return n.key == s.name; });
+            (wanted ? keep : old).push_back(std::move(s));
+        }
+    warming_ = std::move(keep);
+    discard(std::move(old));
     streams_ = std::move(next);
-    // Room for the buffer's worth of frames at up to 60 fps, plus the usual few.
-    const size_t capacity = 8 + static_cast<size_t>(std::ceil(c.bufferMs * 60.0 / 1000.0));
+    if (direct && !direct_) directSince_ = Clock::now(), directNote_.clear();
+    if (direct != direct_ && wantsDirect(c))
+        std::cerr << "[receiver] " << localTime() << (direct ? " the inputs are taken straight from the network now\n" : " the media server's picture is shown now\n");
+    direct_ = direct;
+    nextDirect_ = {};
+    pickNow_ = true;
     for (auto& s : streams_) {
         s.shownHold = nullptr;  // textures are per stream index: upload again
         s.history.clear();
         s.gen = 0;
-        if (s.input) s.input->queue().setCapacity(capacity);
+        if (s.input) s.input->queue().setCapacity(roomFor(s.direct ? s.delayMs : c.bufferMs, s.pacer));
     }
 
     // One window per distinct monitor rectangle; displays sharing one become tiles of it.
     std::vector<WindowSpec> windows;
     tiles_.clear();
+    tileDisplay_.clear();
     for (size_t i = 0; i < c.displays.size(); ++i) {
         const auto& d = c.displays[i];
         auto w = std::find_if(windows.begin(), windows.end(), [&](auto& x) { return x.x == d.window.x && x.y == d.window.y && x.w == d.window.w && x.h == d.window.h; });
         if (w == windows.end()) windows.push_back(d.window), w = windows.end() - 1;
         TileDraw t;
         t.window = static_cast<int>(w - windows.begin());
+        tileDisplay_.push_back(i);
         bool whole = d.tile.w <= 0 || d.tile.h <= 0;
         t.x = whole ? 0 : d.tile.x;
         t.y = whole ? 0 : d.tile.y;
@@ -236,7 +440,26 @@ void Receiver::apply(const ReceiverConfig& c) {
         t.cy = d.cropY;
         t.cw = d.cropW;
         t.ch = d.cropH;
-        tiles_.push_back(t);
+        if (displayLayers_[i].empty()) {
+            tiles_.push_back(t);
+            continue;
+        }
+        tileDisplay_.pop_back();
+        for (size_t k = 0; k < d.direct.size(); ++k) {
+            // Edges are rounded, not sizes, so that inputs side by side meet.
+            const auto& l = d.direct[k];
+            TileDraw u = t;
+            const int x1 = static_cast<int>(std::lround((l.x + l.w) * t.w)), y1 = static_cast<int>(std::lround((l.y + l.h) * t.h));
+            u.x = t.x + static_cast<int>(std::lround(l.x * t.w));
+            u.y = t.y + static_cast<int>(std::lround(l.y * t.h));
+            u.w = t.x + x1 - u.x;
+            u.h = t.y + y1 - u.y;
+            if (u.w <= 0 || u.h <= 0) continue;
+            u.stream = displayLayers_[i][k];
+            u.cx = l.cx, u.cy = l.cy, u.cw = l.cw, u.ch = l.ch;
+            tiles_.push_back(u);
+            tileDisplay_.push_back(i);
+        }
     }
     // The windows are only made again when the screens changed. A change of streams alone (another
     // layout, a preset, identify off) keeps them, with what each display was measured to need:
@@ -264,7 +487,7 @@ void Receiver::apply(const ReceiverConfig& c) {
     for (size_t w = 0; w < windows_.size(); ++w) {
         int manual = -1;
         for (size_t i = 0; i < tiles_.size() && manual < 0; ++i)
-            if (tiles_[i].window == static_cast<int>(w)) manual = c.displays[i].hold;
+            if (tiles_[i].window == static_cast<int>(w)) manual = c.displays[tileDisplay_[i]].hold;
         auto& tr = windows_[w];
         if (manual >= 0) tr.hold = manual;
         else if (tr.manualHold >= 0) tr.hold = 0;
@@ -297,18 +520,20 @@ void Receiver::frame() {
         auto& s = streams_[i];
         if (!s.input) continue;
         auto& q = s.input->queue();
-        views[i].newest = q.newestId();
-        if (views[i].newest) s.everSynced = true;
-        views[i].synced = s.everSynced;
+        if (!s.direct) {
+            views[i].newest = q.newestId();
+            if (views[i].newest) s.everSynced = true;
+            views[i].synced = s.everSynced;
+        }
         views[i].stale = q.lastArrival() == Clock::time_point{} || now - q.lastArrival() > lost;
         // Network freeze: nothing from the stream for over 100 ms (3 frames at 30 fps), logged once it sends again.
         auto last = q.lastArrival();
-        if (!s.everSynced || last == Clock::time_point{} || i >= streamGap_.size()) continue;
+        if ((!s.everSynced && !s.direct) || last == Clock::time_point{} || i >= streamGap_.size()) continue;
         if (streamGap_[i] == Clock::time_point{}) {
             if (now - last > std::chrono::milliseconds(100)) streamGap_[i] = last;
         } else if (last > streamGap_[i]) {
             double ms = std::chrono::duration<double, std::milli>(last - streamGap_[i]).count();
-            if (ms < active_.bufferMs) ++gapsAbsorbed_;  // the buffer had enough frames in hand: not seen on screen
+            if (ms < (s.direct ? s.delayMs : active_.bufferMs)) ++gapsAbsorbed_;  // the buffer had enough frames in hand: not seen on screen
             else hiccup("network", ms, "no frames from " + s.name + " for " + std::to_string(std::lround(ms)) + " ms");
             streamGap_[i] = {};
         }
@@ -335,6 +560,24 @@ void Receiver::frame() {
     }
     target_ = c.target;
 
+    // The inputs taken straight from the network: all get their next frame in the same pass, at the
+    // canvas's rate, each from its own row of frames (engine/src/io/frame_pacer.hpp).
+    const double hz = presenter_->refreshHz();
+    bool pickDirect = false;
+    double directFps = 60;
+    if (direct_) {
+        for (auto& d : active_.displays)
+            if (!d.direct.empty()) directFps = std::min(d.directFps, hz);
+        const auto step = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / directFps));
+        const auto slack = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(0.5 / hz));
+        pickDirect = pickNow_ || now + slack >= nextDirect_;
+        if (pickDirect) {
+            nextDirect_ = pickNow_ || nextDirect_ + step + slack < now ? now + step : nextDirect_ + step;
+            ++directTick_;
+        }
+        pickNow_ = false;
+    }
+
     uint64_t lo = UINT64_MAX, hi = 0;
     auto uploadStart = Clock::now();
     std::vector<RxFrame> fresh;
@@ -343,7 +586,20 @@ void Receiver::frame() {
     for (size_t i = 0; i < streams_.size(); ++i) {
         auto& s = streams_[i];
         if (!s.input) continue;
-        auto f = s.input->queue().takeUpTo(c.show[i]);
+        std::optional<RxFrame> f;
+        if (s.direct) {
+            if (!pickDirect) continue;
+            auto& q = s.input->queue();
+            const auto [oldest, newest] = q.dueAt(now - std::chrono::milliseconds(s.delayMs));
+            if (!newest) continue;
+            const int room = s.pacer.held();
+            const uint64_t want = s.pacer.pick(oldest, newest, q.rate(), directFps);
+            if (s.pacer.held() != room) q.setCapacity(roomFor(s.delayMs, s.pacer));
+            f = q.takeSeq(want);
+            if (f) f->frameId = kDirectId | directTick_;
+        } else {
+            f = s.input->queue().takeUpTo(c.show[i]);
+        }
         if (!f) continue;
         if (f->hold.get() != s.shownHold) {
             s.shownHold = f->hold.get();
@@ -409,7 +665,7 @@ void Receiver::frame() {
     }
     // Flash test: a window goes white while it shows an engine frame divisible by 30.
     std::vector<bool> flash(windows_.size(), false);
-    for (size_t w = 0; w < windows_.size() && active_.flashTest; ++w) flash[w] = windows_[w].frameId && windows_[w].frameId % 30 == 0;
+    for (size_t w = 0; w < windows_.size() && active_.flashTest; ++w) flash[w] = windows_[w].frameId && (windows_[w].frameId & ~kDirectId) % 30 == 0;
     std::vector<bool> which(windows_.size(), false);
     for (size_t w = 0; w < windows_.size(); ++w) {
         look[w] = mix(look[w], flash[w] ? 1 : 0);
@@ -523,27 +779,47 @@ void Receiver::frame() {
         const auto& d = active_.displays[i];
         const auto& s = streams_[displayStream_[i]];
         const auto which = s.input ? s.input->check() : StreamCheck::State{};
+        const int tile = static_cast<int>(std::find(tileDisplay_.begin(), tileDisplay_.end(), i) - tileDisplay_.begin());
+        const int window = tile < static_cast<int>(tiles_.size()) ? tiles_[static_cast<size_t>(tile)].window : INT_MAX;
+        std::string state = s.input ? s.input->status() : s.error;
+        double fps = displayStream_[i] < static_cast<int>(streamFps_.size()) ? streamFps_[displayStream_[i]] : 0.0;
+        json layers = json::array();
+        for (int k : displayLayers_[i]) {
+            // It is as well as the worst of its inputs, and moves as its fastest.
+            const auto& in = streams_[static_cast<size_t>(k)];
+            const std::string how = in.input ? in.input->status() : in.error;
+            const double rate = k < static_cast<int>(streamFps_.size()) ? streamFps_[static_cast<size_t>(k)] : 0.0;
+            if (how.rfind("ok", 0) != 0) state = how;
+            fps = std::max(fps, rate);
+            layers.push_back({{"stream", in.name.substr(7)}, {"status", how}, {"fps", rate}, {"inputFps", in.input ? in.input->queue().rate() : 0.0}, {"width", in.width}, {"height", in.height},
+                              {"late", in.pacer.late()}, {"hurried", in.pacer.hurried()}, {"lost", in.pacer.lost()}});
+        }
         displays.push_back({{"index", d.index},
                             {"label", d.label},
                             {"stream", d.stream},
-                            {"status", s.input ? s.input->status() : s.error},
+                            {"status", state},
                             {"wrongStream", which.wrong},  // the output arriving instead of this one ("" = the right one)
                             {"reconnects", which.reconnects},
                             {"gaveUp", which.gaveUp},
-                            {"shownFrameId", s.shownId},
+                            {"shownFrameId", s.shownId & ~kDirectId},
                             {"late", s.late},
                             {"framesShown", s.shown},
-                            {"offsetMs", tiles_[i].window < static_cast<int>(windows_.size()) ? avgOf(windows_[tiles_[i].window].offsets) : 0.0},
-                            {"offsetMaxMs", tiles_[i].window < static_cast<int>(windows_.size()) ? maxOf(windows_[tiles_[i].window].offsets) : 0.0},
-                            {"missedRefreshes", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].missed : 0},
-                            {"windowsLateMs", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].lateMs : 0.0},
+                            {"offsetMs", window < static_cast<int>(windows_.size()) ? avgOf(windows_[window].offsets) : 0.0},
+                            {"offsetMaxMs", window < static_cast<int>(windows_.size()) ? maxOf(windows_[window].offsets) : 0.0},
+                            {"missedRefreshes", window < static_cast<int>(windows_.size()) ? windows_[window].missed : 0},
+                            {"windowsLateMs", window < static_cast<int>(windows_.size()) ? windows_[window].lateMs : 0.0},
                             // False: Windows doesn't say when this display shows a picture, so the figures above are no measurement.
-                            {"timed", tiles_[i].window < static_cast<int>(windows_.size()) && isTimed(windows_[tiles_[i].window])},
-                            {"heldRefreshes", tiles_[i].window < static_cast<int>(windows_.size()) ? windows_[tiles_[i].window].hold : 0},
-                            {"fps", displayStream_[i] < static_cast<int>(streamFps_.size()) ? streamFps_[displayStream_[i]] : 0.0},
+                            {"timed", window < static_cast<int>(windows_.size()) && isTimed(windows_[window])},
+                            {"heldRefreshes", window < static_cast<int>(windows_.size()) ? windows_[window].hold : 0},
+                            {"fps", fps},
                             {"received", s.input ? s.input->queue().received() : 0},
                             {"width", s.width},
                             {"height", s.height}});
+        if (!d.direct.empty()) {
+            displays.back()["source"] = direct_ ? "direct" : "server";
+            if (direct_) displays.back()["layers"] = layers;
+            else displays.back()["sourceNote"] = directNote_;
+        }
     }
     while (!hiccupTimes_.empty() && now - hiccupTimes_.front() > std::chrono::minutes(1)) hiccupTimes_.pop_front();
     json hiccups = json::array();
@@ -578,6 +854,7 @@ void Receiver::frame() {
                {"bufferReady", active_.bufferMs > 0 && engineClockKnown_},
                {"heldMs", heldMs_},
                {"gapsAbsorbed", gapsAbsorbed_},
+               {"directFallbacks", directFallbacks_},
                {"shownAtEngine", shownAtEngineJson()},
                {"freezesLastMinute", hiccupTimes_.size()},
                {"freezesTotal", hiccupTotal_},
@@ -593,12 +870,12 @@ void Receiver::frame() {
 // usually shows them counts as skipped refreshes (the monitor or Windows fell behind).
 void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
     const size_t keep = static_cast<size_t>(presenter_->refreshHz() * 10);  // ~10 s
-    uint64_t newest = 0;
+    uint64_t newest[2] = {0, 0};  // of the engine's frames, and of the inputs' own (kDirectId)
     for (size_t w = 0; w < windows_.size() && w < timings.size(); ++w) {
         auto& tr = windows_[w];
         const auto& t = timings[w];
         uint64_t id = tr.frameId;
-        newest = std::max(newest, id);
+        newest[isDirect(id)] = std::max(newest[isDirect(id)], id);
         if (t.presented) {
             // Every present is remembered with when it was made; a new picture also gets timed across windows.
             // The first refresh after the present: the pass's refresh plus however many whole
@@ -654,8 +931,10 @@ void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
     for (auto it = shownAt_.begin(); it != shownAt_.end();) {
         auto& at = it->second.at;
         const auto& lag = it->second.lag;
-        bool complete = std::all_of(at.begin(), at.end(), [](int64_t v) { return v >= 0; });
-        if (!complete && it->first + 30 > newest) {
+        const bool own = isDirect(it->first);
+        bool complete = true;
+        for (size_t w = 0; w < at.size(); ++w) complete = complete && (at[w] >= 0 || isDirect(windows_[w].frameId) != own);
+        if (!complete && it->first + 30 > newest[own]) {
             ++it;
             continue;
         }
@@ -665,7 +944,7 @@ void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
             if (v >= 0) first = std::min(first, v), last = std::max(last, v), ++n;
         // When the frame appeared, on the engine's clock (this PC's estimate of it: see
         // trackEngineClock), so the engine can compare the PCs of one canvas with each other.
-        if (n >= 1 && engineClockKnown_) {
+        if (n >= 1 && engineClockKnown_ && !own) {
             shownAtEngine_.push_back({it->first, first - engineOffsetUs_});
             if (shownAtEngine_.size() > 120) shownAtEngine_.pop_front();
         }
@@ -699,7 +978,7 @@ void Receiver::trackTiming(const std::vector<PresentTiming>& timings) {
 void Receiver::trackEngineClock(Clock::time_point now) {
     int64_t fastest = INT64_MAX;
     for (auto& s : streams_)
-        if (s.input) fastest = std::min(fastest, s.input->queue().takeMinTransitUs());
+        if (s.input && !s.direct) fastest = std::min(fastest, s.input->queue().takeMinTransitUs());
     if (fastest != INT64_MAX) {
         if (engineClockKnown_ && std::llabs(fastest - engineOffsetUs_) > 1000000) transits_.clear();
         transits_.push_back({now, fastest});

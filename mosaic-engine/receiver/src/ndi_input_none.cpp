@@ -6,7 +6,7 @@
 
 namespace mosaic::rx {
 
-std::unique_ptr<FrameInput> createNdiInput(const std::string&, std::string& whyNot) {
+std::unique_ptr<FrameInput> createNdiInput(const std::string&, std::string& whyNot, bool) {
     whyNot = "built without the NDI SDK";
     return nullptr;
 }

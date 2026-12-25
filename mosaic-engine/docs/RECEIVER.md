@@ -152,6 +152,38 @@ dashboard (videowall.py) ── supervises it like Studio Monitor today, pushes 
   `mosaic_receiver.exe` instead of Studio Monitor instances, gives it the displays (stream, screen,
   fallback image) and restarts it if it stops. Nothing else on the PC changes.
 
+## Straight from the inputs
+
+Off by default: Endpoints → the PC → **Take the inputs straight from the network when it can** (`"direct": true`).
+
+A 2×2 that shows one TV input, or four, needs nothing the media server adds. With this on, the PC takes
+those NDI inputs itself, and the server stops drawing, reading back and sending that picture (its output
+has no receiver any more). The server's picture stays the way back:
+
+- **When it can.** Everything visible on the screen is an opaque, upright NDI stream. A video, an image, a
+  name tag, a colour correction, a turned output, a coloured background showing through, or more than four
+  different inputs on one PC: the server's picture, and the endpoint panel says why (`directWhy`). The four
+  parts of one output go together or not at all. The rules are in `engine/src/core/direct_view.cpp`
+  (`mosaic_engine --direct-self-test`). So "the rest of the mosaic on the 2×2" still works: arrange it that
+  way, and those screens go over to the server's picture by themselves.
+- **Changing over.** The receiver connects to what it needs next off screen, and changes all the displays
+  together once every picture is there. What was on screen stays until then.
+- **An input that stops** for 1.5 s: the server's picture takes over (with the fallback image, if one is set).
+  The inputs are tried again after 10 s, then less and less often, up to every 5 minutes.
+- **Timing.** Frames are shown on the canvas's rate, `receiverBufferMs` plus one canvas frame after they
+  arrive, which is about when the server's picture of them would be. Next to screens on the server's picture that
+  is close, not exact: the two aren't locked to each other. The PC's own screens are, and the hold-back
+  (measured or by hand) works as before.
+- **The server restarting** no longer touches these screens.
+- **The PC decodes the inputs.** Encoders that send NDI|HX (H.264 / H.265) need its video decoder: **Decode
+  NDI|HX on the graphics card** (`/api/system/ndi`) applies to these PCs too. Each PC is one more connection to
+  the encoder. Watch the PC's GPU load and heat after switching it on.
+
+The dashboard looks after its displays twice a second while this is on (`GET /api/endpoints/displays?host=`),
+since a change of input doesn't come with the server's picture any more. In the receiver's `/status` each
+display says `source` (`direct` or `server`) and, on the server's picture, why (`sourceNote`);
+`directFallbacks` counts the times an input stopped.
+
 ## How the alignment works
 
 **Inputs.** Every engine output frame already carries:

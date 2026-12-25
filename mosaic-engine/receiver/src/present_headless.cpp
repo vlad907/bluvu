@@ -33,7 +33,7 @@ public:
     void upload(const std::vector<Upload>& frames) override {
         if (!probe_) return;
         for (auto& u : frames) {
-            if (!u.frame || u.frame->uyvy) continue;
+            if (!u.frame) continue;
             if (static_cast<size_t>(u.stream) >= pictures_.size()) pictures_.resize(static_cast<size_t>(u.stream) + 1);
             pictures_[static_cast<size_t>(u.stream)] = *u.frame;  // keeps its pixels (hold)
         }
@@ -74,17 +74,27 @@ private:
     // of its stream's picture that lands there (the tile shows the part cx, cy, cw, ch of it).
     uint32_t centreColour(const std::vector<TileDraw>& tiles, int w) const {
         double px = specs_[static_cast<size_t>(w)].w / 2.0, py = specs_[static_cast<size_t>(w)].h / 2.0;
-        for (auto& t : tiles) {
+        for (auto it = tiles.rbegin(); it != tiles.rend(); ++it) {  // the last one drawn is on top
+            const auto& t = *it;
             if (t.window != w || t.stream < 0 || static_cast<size_t>(t.stream) >= pictures_.size()) continue;
             if (px < t.x || px >= t.x + t.w || py < t.y || py >= t.y + t.h) continue;
             const RxFrame& f = pictures_[static_cast<size_t>(t.stream)];
             if (!f.data) continue;
             int sx = std::clamp(static_cast<int>((t.cx + (px - t.x) / t.w * t.cw) * f.width), 0, f.width - 1);
             int sy = std::clamp(static_cast<int>((t.cy + (py - t.y) / t.h * t.ch) * f.height), 0, f.height - 1);
-            const uint8_t* p = f.data + static_cast<size_t>(sy) * f.stride + static_cast<size_t>(sx) * 4;  // B, G, R, A
+            const uint8_t* line = f.data + static_cast<size_t>(sy) * f.stride;
+            if (f.uyvy) return fromUyvy(line + static_cast<size_t>(sx / 2) * 4, sx % 2);
+            const uint8_t* p = line + static_cast<size_t>(sx) * 4;  // B, G, R, A
             return (uint32_t(p[2]) << 16) | (uint32_t(p[1]) << 8) | p[0];
         }
         return 0;
+    }
+
+    // One pixel of a U Y V Y pair (BT.709, video range), as the shader turns it into colour.
+    static uint32_t fromUyvy(const uint8_t* p, int second) {
+        const double y = 1.164 * (p[second ? 3 : 1] - 16), u = p[0] - 128.0, v = p[2] - 128.0;
+        auto byte = [](double c) { return static_cast<uint32_t>(std::clamp(std::lround(c), 0L, 255L)); };
+        return byte(y + 1.793 * v) << 16 | byte(y - 0.213 * u - 0.533 * v) << 8 | byte(y + 2.112 * u);
     }
 
     static int64_t micros(Clock::time_point t) { return std::chrono::duration_cast<std::chrono::microseconds>(t.time_since_epoch()).count(); }

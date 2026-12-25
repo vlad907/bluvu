@@ -7,6 +7,37 @@ const NDI_MODE_NAMES: Record<string, string> = { rudp: "Reliable UDP", multitcp:
 
 const screenLabel = (s: Screen) => `${s.short}${s.primary ? " (main)" : ""} · ${s.width}×${s.height}${s.monitor ? ` · ${s.monitor}` : ""}`;
 
+// With "Take the inputs straight from the network": which screens do, and why the others don't.
+function DirectNote({ endpoint }: { endpoint: EndpointView }) {
+  const groups = new Map<string, number[]>();
+  for (const d of endpoint.displays) {
+    if (d.blank || !d.output) continue;
+    const inputs = [...new Set((d.direct?.layers ?? []).map((l) => l.stream))].join(", ") || "black";
+    const text = d.directWhy
+      ? `on the media server's picture: ${d.directWhy}`
+      : !d.direct
+        ? "on the media server's picture"
+        : d.source === "direct"
+          ? `straight from ${inputs}`
+          : d.source === "server" && d.sourceNote
+            ? `on the media server's picture: ${d.sourceNote}`
+            : endpoint.online && d.source === undefined
+              ? "on the media server's picture until this PC's receiver is updated"
+              : `changing over to ${inputs}…`;
+    groups.set(text, [...(groups.get(text) ?? []), d.index]);
+  }
+  if (!endpoint.online || !groups.size) return null;
+  return (
+    <>
+      {[...groups].map(([text, screens]) => (
+        <small key={text} className="wide-note muted">
+          Display{screens.length > 1 ? "s" : ""} {screens.join(", ")}: {text}
+        </small>
+      ))}
+    </>
+  );
+}
+
 function ago(s: number | null) {
   if (s == null) return "never";
   if (s < 60) return `${s}s ago`;
@@ -288,6 +319,21 @@ export function EndpointPanel({
               : ""}
           </label>
         )}
+        {endpoint.player === "mosaic" && (
+          <label
+            className="toggle"
+            style={{ gridColumn: "1 / -1" }}
+            title="Where this PC's screens show nothing but NDI inputs (a 2×2 on one input, or on four), it takes those inputs from the network itself instead of the picture the media server makes of them: less work for the server and the network. It goes back to the server's picture by itself whenever something else shows on those screens (a video, a name tag, the rest of the mosaic) or an input stops. The PC decodes the inputs, so keep an eye on its GPU below."
+          >
+            <input
+              type="checkbox"
+              checked={!!endpoint.direct}
+              onChange={(e) => api.putEndpoint(endpoint.id, { direct: e.target.checked }).then(onChanged).catch(onError)}
+            />
+            Take the inputs straight from the network when it can
+          </label>
+        )}
+        {endpoint.player === "mosaic" && endpoint.direct && <DirectNote endpoint={endpoint} />}
         {endpoint.player === "mosaic" && (
           <label title="How this PC takes its streams from the media server. Reliable UDP is NDI's default and resends what gets lost. Changing it restarts this PC's receiver once: its screens go black for a few seconds. Only the receiver is set; the PC's own NDI settings (NDI Access Manager) are left as they are.">
             <span>NDI receive mode</span>

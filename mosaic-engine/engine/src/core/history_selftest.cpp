@@ -186,6 +186,19 @@ int historySelfTest() {
         deriveEvents(n2, idle, sc);
         ev = deriveEvents(idle, [&] { json x = idle; x["t"] = 1300; return x; }(), sc);
         check(ev.empty(), "screens: a PC stopped for remote support isn't a warning");
+        auto direct = [&](double t, bool on, const char* note) {
+            json j = with(t, 0, "", 1);
+            j["receivers"][0]["shows"][0]["direct"] = on, j["receivers"][0]["shows"][0]["directNote"] = note;
+            return j;
+        };
+        HistoryState sd;
+        deriveEvents(nullptr, with(1395, 2, "", 1), sd);
+        ev = deriveEvents(with(1395, 2, "", 1), direct(1400, true, ""), sd);
+        check(has(ev, "receiver", "rcv00 takes its inputs straight from the network now"), "screens: a PC taking its inputs itself is said");
+        check(deriveEvents(direct(1400, true, ""), direct(1450, true, ""), sd).size() <= 1 && !has(deriveEvents(direct(1450, true, ""), direct(1480, true, ""), sd), "check", "nothing is connected"),
+              "screens: and that nothing takes its output then is no warning");
+        ev = deriveEvents(direct(1480, true, ""), direct(1485, false, "BOX1 stopped arriving here"), sd);
+        check(has(ev, "receiver", "rcv00 shows the media server's picture again: BOX1 stopped"), "screens: going back to the engine's picture, and why");
         HistoryState late;
         json bad = with(2000, 0, "", 0);
         deriveEvents(nullptr, bad, late);

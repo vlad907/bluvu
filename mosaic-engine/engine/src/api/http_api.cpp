@@ -25,6 +25,7 @@
 #include "core/canvases.hpp"
 #include "io/capture.hpp"
 #include "io/video_file.hpp"
+#include "core/direct_view.hpp"
 #include "core/downloads.hpp"
 #include "core/engine.hpp"
 #include "core/history.hpp"
@@ -494,8 +495,75 @@ struct HttpApi::Impl {
         return any.empty() ? machine + suffix : any;
     }
 
+    // The size each NDI input last had, by its name ({0, 0}: never seen). Remembered, since a
+    // canvas nobody watches stops taking its inputs.
+    std::mutex inputSizesMutex;
+    std::map<std::string, std::pair<int, int>> inputSizes;
+    void noteInputSizes(const Layout& l) {
+        auto run = canvases.get(l.id);
+        if (!run || !run->engine) return;
+        const json status = run->engine->sourceStatus();
+        std::lock_guard lock(inputSizesMutex);
+        for (auto& st : status) {
+            if (st.value("type", "") != "ndi" || st.value("width", 0) <= 0 || st.value("height", 0) <= 0) continue;
+            for (auto& s : l.sources)
+                if (s.id == st.value("id", "") && !s.ndiName.empty()) inputSizes[s.ndiName] = {st.value("width", 0), st.value("height", 0)};
+        }
+    }
+
+    // Whether a PC may take inputs straight from the network now. Not during the flash test, which
+    // flashes on the engine's frame numbers. Anything the engine draws over the whole wall for a
+    // while belongs here too: the PC then has the engine's picture within a second or two.
+    static bool directAllowed(const Endpoint& e) { return e.direct && e.player == "mosaic" && !e.flashTest; }
+
+    // Most inputs a PC takes at once: one for each screen of a 2 x 2.
+    static constexpr size_t kDirectInputs = 4;
+
+    // Adds to each screen the inputs it can show without the engine's picture ("direct"), or why it
+    // can't ("directWhy"). The parts of one output go together or not at all: half a picture from
+    // the engine beside half of it straight from the input would never line up.
+    void addDirect(const Layout& l, const Endpoint& e, json& displays) {
+        noteInputSizes(l);
+        auto sizeOf = [this](const std::string& name) {
+            std::lock_guard lock(inputSizesMutex);
+            auto it = inputSizes.find(name);
+            return it == inputSizes.end() ? std::pair<int, int>{0, 0} : it->second;
+        };
+        std::map<std::string, std::string> whyNot;  // by output
+        std::map<size_t, DirectView> views;
+        for (size_t i = 0; i < displays.size(); ++i) {
+            const json& d = displays[i];
+            const OutputConfig* o = l.findOutput(d.value("output", ""));
+            if (!o || d.value("blank", false)) continue;
+            const json c = d.value("crop", json{{"x", 0.0}, {"y", 0.0}, {"w", 1.0}, {"h", 1.0}});
+            DirectView v = directView(l, *o, c.value("x", 0.0), c.value("y", 0.0), c.value("w", 1.0), c.value("h", 1.0), sizeOf);
+            if (!v.why.empty()) whyNot.emplace(o->id, v.why);
+            views[i] = std::move(v);
+        }
+        std::set<std::string> inputs;
+        for (auto& [i, v] : views)
+            if (!whyNot.count(displays[i].value("output", "")))
+                for (auto& y : v.layers) inputs.insert(y.ndiName);
+        if (inputs.size() > kDirectInputs)
+            for (auto& [i, v] : views) whyNot.emplace(displays[i].value("output", ""), "this PC's screens show " + std::to_string(inputs.size()) + " streams, more than the " + std::to_string(kDirectInputs) + " it takes itself");
+        for (auto& [i, v] : views) {
+            json& d = displays[i];
+            if (auto w = whyNot.find(d.value("output", "")); w != whyNot.end()) {
+                d["directWhy"] = w->second;
+                continue;
+            }
+            json layers = json::array();
+            for (auto& y : v.layers)
+                layers.push_back({{"stream", y.ndiName}, {"x", y.x}, {"y", y.y}, {"w", y.w}, {"h", y.h}, {"crop", {{"x", y.cx}, {"y", y.cy}, {"w", y.cw}, {"h", y.ch}}}});
+            // As late as the engine's own picture is: a frame of the canvas to make it, and the
+            // receivers' buffer. So these screens keep with the rest of the wall, and the sound.
+            const double fps = l.frameRate > 0 ? l.frameRate : 60.0;
+            d["direct"] = {{"fps", fps}, {"delayMs", std::max(60, l.receiverBufferMs + static_cast<int>(std::lround(1000.0 / fps)))}, {"gpuDecode", ndiGpuDecode}, {"layers", layers}};
+        }
+    }
+
     // What each display slot of an endpoint should show.
-    json endpointDisplays(const Layout& l, const Endpoint& e, const std::vector<std::string>& discovered) const {
+    json endpointDisplays(const Layout& l, const Endpoint& e, const std::vector<std::string>& discovered) {
         json out = json::array();
         int index = 0;
         for (auto& d : e.displays) {
@@ -537,6 +605,7 @@ struct HttpApi::Impl {
             }
             out.push_back(j);
         }
+        if (directAllowed(e)) addDirect(l, e, out);
         return out;
     }
 
@@ -683,6 +752,8 @@ struct HttpApi::Impl {
                     d["missedRefreshes"] = r.value("missedRefreshes", 0);
                     d["windowsLateMs"] = r.value("windowsLateMs", 0.0);
                     d["heldRefreshes"] = r.value("heldRefreshes", 0);
+                    if (r.contains("source")) d["source"] = r["source"];  // "direct" or "server", when it may take inputs itself
+                    if (r.contains("sourceNote")) d["sourceNote"] = r["sourceNote"];
                     if (r.contains("timed")) d["timed"] = r["timed"];  // absent: a receiver older than this
                     if (r.contains("wrongStream")) {
                         d["wrongStream"] = r.value("wrongStream", "");
@@ -841,7 +912,7 @@ struct HttpApi::Impl {
                     for (auto& d : view["displays"]) {
                         if (!d.contains("ndiName") || d.value("blank", false) || !d.value("enabled", true)) continue;
                         shows.push_back({{"index", d["index"]}, {"canvas", id}, {"output", d["output"]}, {"name", d.value("label", "")}, {"wrong", d.value("wrongStream", "")},
-                                         {"checked", d.contains("wrongStream")}, {"reconnects", d.value("reconnects", 0)}, {"playing", !d.value("playing", "").empty()}});
+                                         {"direct", d.value("source", "") == "direct"}, {"directNote", d.value("sourceNote", "")}, {"checked", d.contains("wrongStream")}, {"reconnects", d.value("reconnects", 0)}, {"playing", !d.value("playing", "").empty()}});
                     }
                     r["shows"] = shows;
                 }
@@ -1736,6 +1807,16 @@ struct HttpApi::Impl {
             if (!ok) return sendError(res, 404, "no such endpoint");
             sendJson(res, {{"deleted", id}});
         }));
+        // What a PC's screens should show right now, and nothing else. A PC that takes inputs
+        // straight from the network asks twice a second (GET, ?host=), since a change of input has
+        // to reach it as quickly as it does the engine's picture.
+        s.Get("/api/endpoints/displays", guard([this](const httplib::Request& req, httplib::Response& res) {
+            const std::string host = hostKey(req.get_param_value("host"));
+            for (auto& l : store.running())
+                for (auto& e : l->endpoints)
+                    if (hostKey(e.host) == host) return sendJson(res, {{"direct", directAllowed(e)}, {"displays", endpointDisplays(*l, e, eng().discoveredNdiSources())}});
+            sendError(res, 404, "no such endpoint");
+        }));
         // A receiving PC's dashboard calls this every few seconds with its screens and what each
         // panel plays: {host, version, screens: [...], panels: [{index, screen, playing, reachable}]}.
         // The reply is its assignment (endpoint null = not set up; it then leaves its panels alone).
@@ -1759,7 +1840,7 @@ struct HttpApi::Impl {
             for (auto& l : running)
                 for (auto& e : l->endpoints)
                     if (hostKey(e.host) == hostKey(host))
-                        return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}, {"pausedSeconds", pausedLeft(e.host)}}},
+                        return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"direct", e.direct}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}, {"pausedSeconds", pausedLeft(e.host)}}},
                                               {"layout", l->id},
                                               {"engineHost", machine},
                                               {"receiverPackage", package},

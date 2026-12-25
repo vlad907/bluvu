@@ -301,8 +301,17 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
                 continue;
             }
             std::map<int, int> before;
-            if (auto p = was.find(host); p != was.end())
-                for (auto& d : listOf(*p->second, "shows")) before[d.value("index", 0)] = d.value("reconnects", 0);
+            if (auto p = was.find(host); p != was.end()) {
+                bool tookThem = false, takesThem = false;
+                std::string note;
+                for (auto& d : listOf(*p->second, "shows")) before[d.value("index", 0)] = d.value("reconnects", 0), tookThem |= d.value("direct", false);
+                for (auto& d : listOf(r, "shows")) {
+                    takesThem |= d.value("direct", false);
+                    if (note.empty()) note = d.value("directNote", "");
+                }
+                if (!listOf(*p->second, "shows").empty() && !listOf(r, "shows").empty() && p->second->value("online", false) && takesThem != tookThem)
+                    add("receiver", pc, takesThem ? pc + " takes its inputs straight from the network now" : pc + " shows the media server's picture again" + (note.empty() ? "" : ": " + note));
+            }
             for (auto& d : listOf(r, "shows")) {
                 ++screens;
                 const std::string name = d.value("name", ""), wrong = d.value("wrong", ""), out1 = d.value("canvas", "") + "|" + d.value("output", "");
@@ -317,7 +326,7 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
                     if (st.flags.insert(key).second) add("check", pc, pc + ": " + name + " is showing " + wrong + " instead of its own stream");
                     bad.push_back(name + " (" + pc + ")");
                 }
-                if (auto c = conns.find(out1); c != conns.end() && c->second == 0) {
+                if (auto c = conns.find(out1); c != conns.end() && c->second == 0 && !d.value("direct", false)) {  // direct: it takes the inputs instead
                     idle[out1] = {name, pc};
                     if (wrong.empty()) bad.push_back(name + " (" + pc + ")");
                 }

@@ -92,6 +92,8 @@ set(ENGINE_SOURCES
   engine/src/core/history.cpp
   engine/src/core/downloads.cpp
   engine/src/core/history_selftest.cpp
+  engine/src/core/direct_view.cpp
+  engine/src/core/direct_view_selftest.cpp
   engine/src/io/frame_pacer_selftest.cpp
   engine/src/io/capture.cpp
 )

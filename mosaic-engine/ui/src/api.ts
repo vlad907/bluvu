@@ -279,6 +279,7 @@ export interface Endpoint {
   plainScaling?: boolean; // Mosaic Receiver: enlarge with plain bilinear filtering (absent = sharpened, bicubic)
   flashTest?: boolean; // Mosaic Receiver: flash all displays white together (film it to see the offset)
   ndiReceive?: NdiReceiveMode; // Mosaic Receiver: how it takes its streams off the network (absent or "" = as the PC is set)
+  direct?: boolean; // Mosaic Receiver: takes the NDI inputs itself where its screens show nothing else (absent = off)
   displays: EndpointDisplay[];
 }
 
@@ -363,6 +364,12 @@ export interface EndpointView extends Omit<Endpoint, "displays"> {
     wrongStream?: string; // the output arriving here instead of its own ("" = the right one)
     reconnects?: number; // times the receiver connected again because of that
     gaveUp?: boolean; // it didn't help: a person has to look
+    // With the endpoint's `direct`: the inputs this screen can take itself, or why it can't; and,
+    // from the PC, whose picture is on it now and why it isn't the inputs yet.
+    direct?: { layers: { stream: string }[] };
+    directWhy?: string;
+    source?: "direct" | "server";
+    sourceNote?: string;
     label?: string;
     stream?: string;
     error?: string;

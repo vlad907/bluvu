@@ -5,6 +5,7 @@
 #include <atomic>
 #include <deque>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -14,10 +15,20 @@
 
 #include <nlohmann/json.hpp>
 
+#include "../../engine/src/io/frame_pacer.hpp"  // which frame of a stream to show next: the same rule as the engine's
 #include "frames.hpp"
 #include "presenter.hpp"
 
 namespace mosaic::rx {
+
+// An NDI input shown straight from the network, not through the engine: where on the display, and
+// which part of the input's picture, as fractions. Several make up a display, the last on top.
+struct DirectLayer {
+    std::string stream;
+    double x = 0, y = 0, w = 1, h = 1;
+    double cx = 0, cy = 0, cw = 1, ch = 1;
+    nlohmann::json synthetic;  // options for a synthetic stream
+};
 
 // One display: a stream shown in a window (a monitor), filling it unless a tile is given.
 struct DisplayConfig {
@@ -36,6 +47,13 @@ struct DisplayConfig {
     // With stream "identify": the display shows which screen it is instead of a stream:
     // {big: "3", lines: ["RCV02", ...], colour: 0xAARRGGBB} (see identify_input.hpp).
     nlohmann::json identify;
+    // Taking its inputs itself (docs/RECEIVER.md, "Straight from the inputs"): with these the
+    // display makes its own picture, and `stream`, the engine's picture of the same thing, is what
+    // it shows until every input has arrived and whenever one stops.
+    std::vector<DirectLayer> direct;
+    double directFps = 60;     // new pictures per second at most (the canvas's rate, as the engine would show them)
+    int directDelayMs = 0;     // shown this long after a frame was due to arrive
+    bool directGpuDecode = false;
 };
 
 struct ReceiverConfig {
@@ -86,10 +104,28 @@ private:
         };
         std::deque<Picture> history;
         uint64_t gen = 0;  // pictures uploaded
+        // An input taken straight from the network: no engine frame ids, its own pace.
+        bool direct = false;
+        int delayMs = 0;
+        mosaic::FramePacer pacer;
     };
+    // A stream some display needs: its name in streams_, and how to connect to it.
+    struct Need {
+        std::string key;
+        const DisplayConfig* display = nullptr;
+        const DirectLayer* layer = nullptr;  // null: the engine's picture
+    };
+    static std::vector<Need> needs(const ReceiverConfig& c, bool direct);
+    static bool wantsDirect(const ReceiverConfig& c);
 
     void loop();
-    void apply(const ReceiverConfig& c);
+    void apply(const ReceiverConfig& c, bool direct);
+    void steer();
+    void warm(const std::vector<Need>& list);
+    Stream* find(const std::string& key);
+    bool ready(const std::vector<Need>& list, std::string* missing = nullptr);
+    void discard(std::vector<Stream> old);
+    Stream connect(const Need& n, int bufferMs);
     void frame();
     void updateCompensation();
 
@@ -105,7 +141,24 @@ private:
     ReceiverConfig active_;
     std::vector<Stream> streams_;
     std::vector<int> displayStream_;  // per display: index into streams_
+    std::vector<std::vector<int>> displayLayers_;  // per display, when it takes its inputs itself: theirs
+    // Between the engine's picture and the inputs themselves. The displays that can take their
+    // inputs change over together, and only once everything needed has arrived: what is on screen
+    // stays until then. (Render thread only.)
+    ReceiverConfig wanted_;           // what was last asked for; active_ is what is on screen
+    bool wantedNew_ = false;          // not on screen yet
+    bool direct_ = false;             // the displays that can are showing their inputs themselves
+    std::vector<Stream> warming_;     // connected, not on screen
+    std::vector<std::future<void>> closing_;  // inputs being let go of (that takes a moment: not on this thread)
+    Clock::time_point wantedAt_{}, directSince_{}, readySince_{}, retryAt_{};
+    std::chrono::seconds retryWait_{10};
+    std::string directNote_;          // why the engine's picture is on screen instead
+    uint64_t directFallbacks_ = 0;    // times an input stopped and the engine's picture took over
+    Clock::time_point nextDirect_{};  // when the inputs' next frames are picked
+    bool pickNow_ = false;
+    uint64_t directTick_ = 0;
     std::vector<TileDraw> tiles_;
+    std::vector<size_t> tileDisplay_;  // per tile: its display
     uint64_t target_ = 0;
 
     // Telemetry.
