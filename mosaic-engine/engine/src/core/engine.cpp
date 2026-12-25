@@ -433,6 +433,8 @@ void Engine::renderFrame(const Layout& layout, uint64_t frameId, Clock::time_poi
         transitionCv_.notify_all();
     }
 
+    const bool celebrating = updateCelebration(layout, tick);
+
     // Direct path: one opaque, uncropped source covering exactly the canvas is
     // sampled by the outputs as is, saving a full-canvas pass per frame.
     const SourceConfig* only = nullptr;
@@ -443,7 +445,7 @@ void Engine::renderFrame(const Layout& layout, uint64_t frameId, Clock::time_poi
             ++drawn;
         }
     const SourceState* direct = nullptr;
-    if (drawn == 1 && fadeMs_ <= 0 && only->opacity >= 1.f && only->type != SourceType::Solid && only->type != SourceType::Image && only->crop.w == 0 &&
+    if (drawn == 1 && fadeMs_ <= 0 && !celebrating && only->opacity >= 1.f && only->type != SourceType::Solid && only->type != SourceType::Image && only->crop.w == 0 &&
         only->rect.x == 0 && only->rect.y == 0 && only->rect.w == canvasW_ && only->rect.h == canvasH_) {
         auto it = sources_.find(only->id);
         if (it != sources_.end() && it->second.hasFrame && !(it->second.signalLost && fallbackFor(layout, *only))) direct = &it->second;
@@ -541,6 +543,7 @@ void Engine::renderFrame(const Layout& layout, uint64_t frameId, Clock::time_poi
             u.grade1[1] = c.saturation;
             u.grade1[2] = c.gamma;
         }
+        if (celebrating && o->source != "canvas") celebrateOver(oc, src, u, tick);
         return u;
     };
     // Display outputs: drawn straight into their monitor's back buffer, at its resolution.
@@ -799,7 +802,82 @@ void Engine::renderCanvas(const Layout& layout, const std::set<std::string>& nee
             fadeMs_ = 0;
         }
     }
+    if (celebration_) celebrationPainter_.draw(celebration_->at(tick), canvasW_, canvasH_, {0, 0, canvasW_, canvasH_}, canvasW_, canvasH_, celebrationScreens_);
     renderer_.endPass();
+}
+
+void Engine::celebrate(std::shared_ptr<const Celebration> c) {
+    std::lock_guard l(celebrationMutex_);
+    celebrationWanted_ = std::move(c);
+}
+
+bool Engine::updateCelebration(const Layout& layout, Clock::time_point tick) {
+    std::shared_ptr<const Celebration> next;
+    {
+        std::lock_guard l(celebrationMutex_);
+        if (celebrationWanted_ && celebrationWanted_->over(tick)) celebrationWanted_.reset();
+        next = celebrationWanted_;
+    }
+    if (next != celebration_) {
+        if (celebration_) {
+            // Its textures may still be in use by the frames on the GPU.
+            renderer_.waitIdle();
+            celebrationPainter_.release();
+            for (auto& [id, o] : overlaid_) renderer_.destroyTexture(o.tex);
+            overlaid_.clear();
+        }
+        celebration_ = next;
+        // Copied to the GPU before it begins (it is asked for a moment ahead).
+        if (celebration_) celebrationPainter_.prepare(celebration_);
+    }
+    if (!celebration_ || celebration_->at(tick) < 0) return false;
+    celebrationScreens_ = celebrationScreens(layout);
+    return true;
+}
+
+void Engine::celebrateOver(const OutputConfig& o, TexId& src, Uniforms& u, Clock::time_point tick) {
+    // The picture upright and in its own colours; the output's rotation and colour correction
+    // are applied afterwards, to picture and celebration alike.
+    const bool sideways = o.rotation == 90 || o.rotation == 270;
+    const int w = int(sideways ? u.sizes[3] : u.sizes[2]), h = int(sideways ? u.sizes[2] : u.sizes[3]);
+    Overlaid& over = overlaid_[o.id];
+    if (over.w != w || over.h != h) {
+        if (over.tex) {
+            renderer_.waitIdle();
+            renderer_.destroyTexture(over.tex);
+        }
+        over = {renderer_.createTexture(w, h, TexUsage::RenderTarget), w, h};
+    }
+    Uniforms picture = u;
+    picture.dstRect[2] = picture.sizes[2] = float(w);
+    picture.dstRect[3] = picture.sizes[3] = float(h);
+    picture.iparams[1] = 0;
+    picture.iparams[3] &= ~4u;
+    // Its screens where they lie on the canvas, so the sweep passes them in turn; one that samples
+    // a source of its own has no place there and is a canvas to itself.
+    const bool placed = o.source == "canvas";
+    const Rect region = placed ? o.crop : Rect{0, 0, w, h};
+    std::vector<CelebrationScreen> screens;
+    if (placed) {
+        for (auto s : celebrationScreens_)
+            if (s.x + s.w / 2 > o.crop.x && s.x + s.w / 2 < o.crop.x + o.crop.w && s.y + s.h / 2 > o.crop.y && s.y + s.h / 2 < o.crop.y + o.crop.h) {
+                s.angle = 0;  // the stream is upright on the screen, whatever its tilt
+                screens.push_back(s);
+            }
+    } else {
+        screens.push_back({0, 0, float(w), float(h), 0});
+    }
+    renderer_.beginPass(over.tex, u.bg);
+    renderer_.drawTextured(src, picture);
+    celebrationPainter_.draw(celebration_->at(tick), placed ? canvasW_ : w, placed ? canvasH_ : h, region, w, h, screens);
+    renderer_.endPass();
+    src = over.tex;
+    u.crop[0] = u.crop[1] = 0;
+    u.crop[2] = u.sizes[0] = float(w);
+    u.crop[3] = u.sizes[1] = float(h);
+    u.xform[0] = 1, u.xform[1] = u.xform[2] = u.xform[3] = 0;
+    u.iparams[2] = scaleModeIndex(ScaleMode::Stretch);
+    u.iparams[3] &= ~1u;
 }
 
 void Engine::syncDelivered(uint64_t frameId, bool delivered) {

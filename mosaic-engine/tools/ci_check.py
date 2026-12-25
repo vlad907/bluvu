@@ -14,6 +14,7 @@ Runs the engine on a frozen test pattern and checks real pixels:
   - image sources, the signal-loss fallback image, and layout history / restore
   - a video file: plays, pauses, restarts and loops (skipped where Media Foundation is missing)
   - endpoints: check-in, assignment and status of a receiving PC
+  - a celebration: sweeps over every output, lands its word, and leaves the picture as it was
   - every rendered frame reached every output (no partial frames)
   - an NDI stream that can't start at first keeps trying, and comes up by itself
 
@@ -297,6 +298,45 @@ with tempfile.TemporaryDirectory() as tmp:
         check(seen, f"mid-crossfade is a mix {mid}")
         check(wait_for(lambda: close(pixel(frame("out-1"), *spot), (0, 0, 255), 12), timeout=15), "crossfade ends on the new scene")
         call("POST", "/api/scenes/pattern-only/recall")
+
+        print("celebration across every screen:", flush=True)
+        pause(1.0)
+        # "at" holds it still. 0.3 s in, the slashes have reached 40% of the 3840 x 2160 canvas.
+        st = call("POST", "/api/celebrate", {"name": "TEAM", "color": "#00c000", "ball": False, "at": 0.3})
+        check(st.get("started") and st.get("screens") == 4, f"it starts on the canvas's four screens ({st})")
+        pause(1.0)
+        near, far = (400, 800), (1800, 1000)  # (out-1 has a colour correction from before, so out-3)
+        before_far = pixel(frame("out-4"), *far)
+        got = pixel(frame("out-3"), *near)
+        check(close(got, (0, 192, 0), 12), f"the team's colour sweeps in from the left {got}")
+        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "direction": "left", "at": 0.3})
+        pause(1.0)
+        check(close(pixel(frame("out-2"), 1520, 700), (0, 192, 0), 12), "or from the right")
+        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 3})
+        pause(1.0)
+        img = frame("out-4")
+        white = sum(close(pixel(img, x, 540), (255, 255, 255), 12) for x in range(200, 1720, 5))
+        check(white > 60, f"the word stands on the last screen too ({white} of 304 points across it are white)")
+        got = pixel(img, *far)
+        check(all(g <= b * 0.62 + 8 for g, b in zip(got, before_far)), f"over the dimmed picture {got} against {before_far}")
+        check(call("DELETE", "/api/celebrate") == {"active": False, "startsInMs": 0, "endsInMs": 0}, "it can be stopped")
+        pause(1.0)
+        check(close(pixel(frame("out-1"), *spot), base, 12) and close(pixel(frame("out-4"), *far), before_far, 12), "and the picture is as before")
+        call("PUT", "/api/security", {"editorPin": "4321"})
+        st = call("POST", "/api/celebrate", {"seconds": 4})
+        check(st.get("started") is True, "this PC may start one without the PIN")
+        try:
+            call("POST", "/api/walls/none/clear")
+            check(False, "other changes still need it")
+        except urllib.error.HTTPError as err:
+            check(err.code == 401, f"other changes still need it ({err.code})")
+        urllib.request.urlopen(urllib.request.Request(BASE + "/api/security", method="PUT", data=b'{"editorPin": ""}',
+                                                      headers={"Content-Type": "application/json", "X-Api-Key": "4321"}), timeout=10).read()
+        check(call("POST", "/api/celebrate", {"seconds": 4}).get("started") is False, "a second press while it plays changes nothing")
+        check(call("GET", "/api/control")["celebration"]["active"] is True, "control panels see that it plays")
+        check(wait_for(lambda: not call("GET", "/api/celebrate")["active"], timeout=8), "and it ends by itself")
+        pause(1.0)
+        check(close(pixel(frame("out-1"), *spot), base, 12), "leaving the picture as before")
 
         print("wall tool (bezel gaps):", flush=True)
         lay = call("PUT", "/api/wall", {"cols": 2, "rows": 1, "outputWidth": 1920, "outputHeight": 1080, "gapX": 100, "fitCanvas": True})

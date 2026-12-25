@@ -16,9 +16,8 @@
 
 namespace mosaic {
 
-bool loadImageBGRA(const std::string& path, std::vector<uint8_t>& out, int& width, int& height, std::string& error) {
-    int channels = 0;
-    unsigned char* rgba = stbi_load(path.c_str(), &width, &height, &channels, 4);
+// Takes over what stb read (null if it couldn't).
+static bool takeRgba(unsigned char* rgba, std::vector<uint8_t>& out, int width, int height, std::string& error) {
     if (!rgba) {
         error = stbi_failure_reason() ? stbi_failure_reason() : "cannot read image";
         return false;
@@ -32,6 +31,26 @@ bool loadImageBGRA(const std::string& path, std::vector<uint8_t>& out, int& widt
     }
     stbi_image_free(rgba);
     return true;
+}
+
+bool loadImageBGRA(const std::string& path, std::vector<uint8_t>& out, int& width, int& height, std::string& error) {
+    int channels = 0;
+    unsigned char* rgba = stbi_load(path.c_str(), &width, &height, &channels, 4);
+    return takeRgba(rgba, out, width, height, error);
+}
+
+bool decodeImageBGRA(const uint8_t* data, size_t size, int maxSide, std::vector<uint8_t>& out, int& width, int& height, std::string& error) {
+    int channels = 0;
+    if (!stbi_info_from_memory(data, static_cast<int>(size), &width, &height, &channels)) {
+        error = "not a PNG or JPEG picture";
+        return false;
+    }
+    if (width > maxSide || height > maxSide) {
+        error = "the picture is larger than " + std::to_string(maxSide) + " pixels";
+        return false;
+    }
+    unsigned char* rgba = stbi_load_from_memory(data, static_cast<int>(size), &width, &height, &channels, 4);
+    return takeRgba(rgba, out, width, height, error);
 }
 
 static uint8_t clamp8(double v) { return static_cast<uint8_t>(v < 0 ? 0 : v > 255 ? 255 : v + 0.5); }

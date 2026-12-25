@@ -280,6 +280,20 @@ const char* mediaType(const std::string& name) {
     return "image/jpeg";
 }  // endpoints check in every 5 s
 
+// Base64 to bytes; anything that isn't base64 is skipped (what is left then fails as a picture).
+std::string decodeBase64(const std::string& s) {
+    std::string out;
+    uint32_t bits = 0;
+    int have = 0;
+    for (char c : s) {
+        const int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (v < 0) continue;
+        bits = (bits << 6) | static_cast<uint32_t>(v);
+        if ((have += 6) >= 8) out.push_back(static_cast<char>((bits >> (have -= 8)) & 0xFF));
+    }
+    return out;
+}
+
 }  // namespace
 
 // The canvas a request is about (LayoutStore::setRequestCanvas) and its engine, held for the
@@ -369,6 +383,28 @@ struct HttpApi::Impl {
         unsigned char diff = 0;  // no early exit, so timing doesn't reveal how much matched
         for (size_t i = 0; i < a.size(); ++i) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
         return diff == 0;
+    }
+
+    // The celebration playing on every canvas, or the last one (see /api/celebrate).
+    std::mutex celebrationMutex;
+    std::shared_ptr<const Celebration> celebration;
+
+    static json statusOf(const Celebration* c) {
+        const auto now = Clock::now();
+        if (!c || c->over(now)) return {{"active", false}, {"startsInMs", 0}, {"endsInMs", 0}};
+        const double t = c->at(now);
+        return {{"active", true}, {"word", c->request.word}, {"name", c->request.name},
+                {"startsInMs", static_cast<int>(std::max(0.0, -t) * 1000)}, {"endsInMs", static_cast<int>((c->request.seconds - t) * 1000)}};
+    }
+    json celebrationStatus() {
+        std::lock_guard lock(celebrationMutex);
+        return statusOf(celebration.get());
+    }
+
+    // The media server itself may start and stop a celebration without the key: Live Odds runs
+    // there and sees the touchdowns, and shouldn't have to be told the editor's PIN.
+    static bool celebrationFromHere(const httplib::Request& req) {
+        return req.path == "/api/celebrate" && (req.remote_addr == "127.0.0.1" || req.remote_addr == "::1");
     }
 
     // True if the request may change things.
@@ -975,7 +1011,7 @@ struct HttpApi::Impl {
                 return httplib::Server::HandlerResponse::Handled;
             }
             // Receiving PCs check in without a key; that only reports their status and reads their assignment.
-            if (!changes || req.path.rfind("/api/", 0) != 0 || req.path == "/api/endpoints/checkin" || allowed(req))
+            if (!changes || req.path.rfind("/api/", 0) != 0 || req.path == "/api/endpoints/checkin" || celebrationFromHere(req) || allowed(req))
                 return httplib::Server::HandlerResponse::Unhandled;
             sendError(res, 401, "a PIN or API key is needed to change things (X-Api-Key header)");
             return httplib::Server::HandlerResponse::Handled;
@@ -1845,6 +1881,76 @@ struct HttpApi::Impl {
             if (!ok) return sendError(res, 400, error);
             sendJson(res, backgroundControl(*store.active()));
         }));
+        // ---- celebration: a touchdown across every screen of every canvas ----
+        s.Get("/api/celebrate", guard([this](const httplib::Request&, httplib::Response& res) { sendJson(res, celebrationStatus()); }));
+        // {"word", "name", "color": "#e31837", "logo": base64 PNG or JPEG, "ball", "direction": "left"|"right",
+        //  "seconds", "startInMs", "canvases": ["canvas-1"]}, all optional. One already playing carries
+        //  on (a second press is not a second touchdown). "at" (checks): stands still at that second.
+        s.Post("/api/celebrate", guard([this](const httplib::Request& req, httplib::Response& res) {
+            const json body = parseBody(req);
+            CelebrationRequest q;
+            auto text = [&](const char* key, const std::string& fallback, size_t most) {
+                std::string v = body.value(key, fallback);
+                size_t cut = v.size();
+                for (size_t i = 0, n = 0; i < v.size(); ++i)
+                    if ((static_cast<unsigned char>(v[i]) & 0xC0) != 0x80 && ++n > most) {
+                        cut = i;
+                        break;
+                    }
+                return v.substr(0, cut);
+            };
+            q.word = text("word", "TOUCHDOWN", 16);
+            q.name = text("name", "", 32);
+            if (q.word.empty()) return sendError(res, 400, "word can't be empty");
+            if (std::string c = body.value("color", ""); !c.empty()) {
+                if (c.size() != 7 || c[0] != '#' || c.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) return sendError(res, 400, "color is #rrggbb");
+                for (int k = 0; k < 3; ++k) q.color[k] = std::stoi(c.substr(1 + 2 * k, 2), nullptr, 16) / 255.f;
+            }
+            q.ball = body.value("ball", true);
+            q.toRight = body.value("direction", "right") != "left";
+            q.seconds = std::clamp(body.value("seconds", q.seconds), 4.0, 20.0);
+            q.holdAt = body.value("at", -1.0);
+            if (std::string b64 = body.value("logo", ""); !b64.empty()) {
+                if (b64.size() > 3'000'000) return sendError(res, 413, "the logo is larger than 2 MB");
+                q.logo = decodeBase64(b64);
+            }
+            const int wait = std::clamp(body.value("startInMs", 0), 0, 60000);
+            std::set<std::string> only;
+            if (body.contains("canvases"))
+                for (auto& c : body.at("canvases")) only.insert(c.get<std::string>());
+
+            const auto now = Clock::now();
+            std::lock_guard lock(celebrationMutex);
+            if (celebration && !celebration->over(now) && q.holdAt < 0) {
+                json st = statusOf(celebration.get());
+                st["started"] = false;
+                return sendJson(res, st);
+            }
+            std::string error;
+            // A moment ahead, so that every canvas has the pictures and they begin on the same tick.
+            auto next = makeCelebration(q, now, error);
+            if (!next) return sendError(res, 400, "logo: " + error);
+            const auto start = std::max(now + std::chrono::milliseconds(wait), Clock::now() + std::chrono::milliseconds(120));
+            std::const_pointer_cast<Celebration>(next)->start = start;
+            int screens = 0, playing = 0;
+            for (auto& [id, run] : canvases.all()) {
+                if (!run || !run->engine || run->engine->failed() || (!only.empty() && !only.count(id))) continue;
+                run->engine->celebrate(next);
+                ++playing;
+                if (auto l = store.snapshot(id)) screens += static_cast<int>(celebrationScreens(*l).size());
+            }
+            celebration = next;
+            json st = statusOf(next.get());
+            st.update({{"started", true}, {"canvases", playing}, {"screens", screens}});
+            sendJson(res, st);
+        }));
+        s.Delete("/api/celebrate", guard([this](const httplib::Request&, httplib::Response& res) {
+            std::lock_guard lock(celebrationMutex);
+            celebration.reset();
+            for (auto& [id, run] : canvases.all())
+                if (run && run->engine) run->engine->celebrate(nullptr);
+            sendJson(res, statusOf(nullptr));
+        }));
         // ---- playlists: folders of videos inside the media folder ----
         s.Get("/api/playlists", guard([this](const httplib::Request&, httplib::Response& res) {
             sendJson(res, {{"playlists", playlists(true)}, {"folder", utf8(std::filesystem::absolute(canvases.mediaDir()))}});
@@ -1934,6 +2040,7 @@ struct HttpApi::Impl {
                            {"scenes", scenes},
                            {"layouts", layouts},
                            {"background", backgroundControl(*l, &lost)},
+                           {"celebration", celebrationStatus()},
                            {"playlists", playlists(false)},
                            {"ndi", {{"available", eng().ndiAvailable()}, {"streams", eng().discoveredNdiSources()}}}});
         }));

@@ -72,6 +72,7 @@ their names.
 | Change what one slot plays | `POST /api/walls/{group}/slots/{n}` with `{"ndiName": "..."}` or `{"playlist": "..."}` |
 | Switch a group's own content off (it follows what's under it) or back on | `POST /api/walls/{group}/content` with `{"on": false}` |
 | Background under the whole canvas: choose it, switch it on or off | `POST /api/background` with `{"on": true, "ndiName": "..."}` |
+| Touchdown across every screen of every canvas | `POST /api/celebrate` with `{"name": "CHIEFS", "color": "#e31837"}` |
 | Playlists (folders of videos) | `GET /api/playlists` |
 | Blank a group | `POST /api/walls/{group}/clear` |
 | Make a standalone output a group of its own, so its screen can be given streams | `POST /api/outputs/{output}/group` with `{"name": "..."}` |
@@ -272,6 +273,25 @@ One stream, playlist or video under everything, covering the whole canvas.
 
 The background is the lowest layer. Groups that are on cover it; so does any other source placed
 over the whole canvas in the editor (a test pattern, for example): switch that off to see the background.
+
+### Celebration: `POST /api/celebrate`
+
+A touchdown across every screen: slashes of the team's colour and a football cross each canvas, the
+word lands on every screen over the live picture, confetti falls, and after about 6 seconds it clears.
+It plays on all canvases at the same moment, so `?canvas=` makes no difference. Every field is optional:
+
+```json
+{"word": "TOUCHDOWN", "name": "CHIEFS", "color": "#e31837", "logo": "<base64 PNG or JPEG, up to 2 MB>",
+ "ball": true, "direction": "right", "seconds": 6.5, "startInMs": 0, "canvases": ["canvas-1"]}
+```
+
+`word` is at most 16 characters and `name` 32. `canvases` limits it to some of them. The answer says
+whether it `started` and on how many `screens`; while one plays, another request changes nothing
+(`started: false`). `GET /api/celebrate`, and `celebration` in `GET /api/control`, say whether one is
+`active` and when it starts and ends (`startsInMs`, `endsInMs`). `DELETE /api/celebrate` stops it.
+
+A program on the media server itself needs no key for this (Live Odds uses it); others do.
+A screen whose PC doesn't take its picture from the engine doesn't show it.
 
 ### Playlists: `GET /api/playlists`
 
