@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { dialog } from "./Dialogs";
 import { api, type EndpointDisplay, type EndpointsInfo, type EndpointView, type Layout, type NdiReceiveMode, type Screen } from "./api";
+import { Icon } from "./Icons";
 import { NumberField, TextField } from "./Inspector";
 
 const NDI_MODE_NAMES: Record<string, string> = { rudp: "Reliable UDP", multitcp: "Multi-TCP", udp: "UDP", tcp: "Single TCP" };
@@ -42,7 +43,9 @@ export function EndpointList({
     <section className="list">
       <div className="list-head">
         <h3 title="Receiving PCs of this canvas: set up here which output goes on each of their screens">Endpoints</h3>
-        <button onClick={() => onSetUp("", [])}>+ Add</button>
+        <button onClick={() => onSetUp("", [])}>
+          <Icon name="plus" size={13} /> Add
+        </button>
       </div>
       {info?.groupSync && info.groupSync.pcs >= 2 && info.groupSync.spreadMs !== undefined && (
         <small
@@ -86,11 +89,11 @@ export function EndpointList({
             </small>
           </div>
           {u.address && (
-            <button style={{ background: "transparent", color: "var(--muted)" }} onClick={() => openDashboard(u.address, u.dashboardPort)} title="Open this PC's own dashboard in a new tab">
-              Dashboard ↗
+            <button onClick={() => openDashboard(u.address, u.dashboardPort)} title="Open this PC's own dashboard in a new tab">
+              Dashboard <Icon name="open" size={12} />
             </button>
           )}
-          <button onClick={() => onSetUp(u.host, u.screens)}>Set up</button>
+          <button className="fill" onClick={() => onSetUp(u.host, u.screens)}>Set up</button>
         </div>
       ))}
       {!!info?.elsewhere?.length && (
@@ -179,15 +182,18 @@ export function EndpointPanel({
     <div className="inspector">
       <div className="inspector-head">
         <h2>
-          <span className={`dot ${endpoint.online ? "on" : "off"}`} /> {endpoint.name}
+          <span className={`dot ${endpoint.online ? "on" : "off"}`} />
+          <span>{endpoint.name}</span>
         </h2>
         <span style={{ display: "flex", gap: 6, flex: "none" }}>
           {endpoint.address && (
             <button onClick={() => openDashboard(endpoint.address, endpoint.dashboardPort)} title={`Open this PC's own dashboard (${dashboardUrl(endpoint.address, endpoint.dashboardPort)}) in a new tab`}>
-              Dashboard ↗
+              Dashboard <Icon name="open" size={12} />
             </button>
           )}
-          <button onClick={onClose}>Close</button>
+          <button className="icon-btn" title="Close" aria-label="Close" onClick={onClose}>
+            <Icon name="close" size={15} />
+          </button>
         </span>
       </div>
       <small className="muted">
@@ -200,14 +206,14 @@ export function EndpointPanel({
         <h3>Remote support</h3>
         {paused > 0 ? (
           <>
-            <small className={`wide-note ${endpoint.playerStopped && endpoint.online ? "" : "warn"}`}>
+            <small className={`${endpoint.playerStopped && endpoint.online ? "" : "warn"}`}>
               {!endpoint.online
                 ? `Stopped for ${paused} more min. The PC is offline just now; it stays stopped if it's restarting.`
                 : endpoint.playerStopped
                   ? `Stopped. Nothing from Mosaic covers its screens or starts by itself, so you can work on it. Starts again by itself in ${paused} min.`
                   : "Stopping… wait for this to say Stopped before working on the PC."}
             </small>
-            <div className="row buttons">
+            <div className="row-buttons">
               <button className="primary" onClick={() => pause(false)}>
                 Start again now
               </button>
@@ -218,7 +224,7 @@ export function EndpointPanel({
           </>
         ) : (
           <>
-            <div className="row buttons">
+            <div className="row-buttons">
               <button
                 disabled={!endpoint.online || !endpoint.canPause}
                 title="Closes the player on this PC and keeps it closed, so you can work on its desktop. The PC keeps listening for Start again."
@@ -240,12 +246,13 @@ export function EndpointPanel({
                 <option value={240}>4 hours</option>
               </select>
             </div>
-            {endpoint.online && !endpoint.canPause && <small className="wide-note muted">This PC needs updating before it can be stopped from here.</small>}
+            {endpoint.online && !endpoint.canPause && <small className="muted">This PC needs updating before it can be stopped from here.</small>}
           </>
         )}
       </div>
 
       <div className="group">
+        <h3>This PC</h3>
         <TextField label="Name" value={endpoint.name} onCommit={(name) => api.putEndpoint(endpoint.id, { name }).then(onChanged).catch(onError)} />
         <TextField label="PC name" value={endpoint.host} onCommit={(host) => api.putEndpoint(endpoint.id, { host }).then(onChanged).catch(onError)} />
         <label className="field wide">
@@ -261,7 +268,6 @@ export function EndpointPanel({
         {endpoint.player === "mosaic" && (
           <label
             className="toggle"
-            style={{ gridColumn: "1 / -1" }}
             title="When a stream is smaller than the screen showing it, this PC enlarges it with a bicubic filter: edges stay crisp instead of going soft. Turn it off if the PC's GPU runs too hot or drops frames; the picture is then enlarged plainly (bilinear)."
           >
             <input
@@ -282,15 +288,15 @@ export function EndpointPanel({
               checked={endpoint.compensate !== false}
               onChange={(e) => api.putEndpoint(endpoint.id, { compensate: e.target.checked }).then(onChanged).catch(onError)}
             />
-            Line up this PC's screens (hold back the sooner ones)
+            Line up this PC's screens
             {endpoint.displays.some((d) => (d.heldRefreshes ?? 0) > 0) && endpoint.compensate !== false
               ? ` · holding ${endpoint.displays.filter((d) => (d.heldRefreshes ?? 0) > 0).length} screen(s) back`
               : ""}
           </label>
         )}
         {endpoint.player === "mosaic" && (
-          <label title="How this PC takes its streams from the media server. Reliable UDP is NDI's default and resends what gets lost. Changing it restarts this PC's receiver once: its screens go black for a few seconds. Only the receiver is set; the PC's own NDI settings (NDI Access Manager) are left as they are.">
-            <span>NDI receive mode</span>
+          <label className="field wide" title="How this PC takes its streams from the media server. Reliable UDP is NDI's default and resends what gets lost. Changing it restarts this PC's receiver once: its screens go black for a few seconds. Only the receiver is set; the PC's own NDI settings (NDI Access Manager) are left as they are.">
+            <span>NDI receive</span>
             <select
               value={endpoint.ndiReceive ?? ""}
               onChange={(e) => api.putEndpoint(endpoint.id, { ndiReceive: e.target.value as NdiReceiveMode }).then(onChanged).catch(onError)}
@@ -304,21 +310,21 @@ export function EndpointPanel({
           </label>
         )}
         {endpoint.player === "mosaic" && endpoint.ndi && (endpoint.ndi.error || (endpoint.ndi.receiverMode ?? "") !== (endpoint.ndiReceive ?? "")) && (
-          <small className={`wide-note ${endpoint.ndi.error ? "warn" : "muted"}`}>
+          <small className={`${endpoint.ndi.error ? "warn" : "muted"}`}>
             {endpoint.ndi.error
               ? `NDI receive mode: ${endpoint.ndi.error}`
               : `NDI receive mode: the receiver is still running with ${endpoint.ndi.receiverMode ? NDI_MODE_NAMES[endpoint.ndi.receiverMode] ?? endpoint.ndi.receiverMode : "this PC's own setting"}; it restarts with the new one at its next check-in.`}
           </small>
         )}
         {endpoint.player === "mosaic" && endpoint.receiver && (
-          <small className={`wide-note ${endpoint.receiver.error || endpoint.receiver.spreadMax10s > 1 ? "warn" : "muted"}`}>
+          <small className={`${endpoint.receiver.error || endpoint.receiver.spreadMax10s > 1 ? "warn" : "muted"}`}>
             {endpoint.receiver.error
               ? `Receiver: ${endpoint.receiver.error}`
               : `In step ${(endpoint.receiver.alignedRatio * 100).toFixed(1)}% of refreshes · at most ${endpoint.receiver.spreadMax10s} frame(s) apart (last 10 s) · presenting ${Math.round(endpoint.receiver.presentFps ?? 0)} of ${Math.round(endpoint.receiver.refreshHz)} Hz · upload ${(endpoint.receiver.uploadMs ?? 0).toFixed(1)} ms · ${endpoint.receiver.presenter}`}
           </small>
         )}
         {endpoint.player === "mosaic" && endpoint.receiver && (
-          <div className="wide-note sync-box">
+          <div className="sync-box">
             <div className="sync-line">
               <span>On screen, displays apart</span>
               <b className={(endpoint.receiver.screenSpreadNowMs ?? endpoint.receiver.screenSpreadMs ?? 0) > 4 ? "warn" : ""}>
@@ -438,23 +444,23 @@ export function EndpointPanel({
                 ))}
               </>
             )}
-            <label className="toggle">
+            <label className="toggle" title="All displays flash white together twice a second; film it in slow motion">
               <input
                 type="checkbox"
                 checked={!!endpoint.flashTest}
                 onChange={(e) => api.putEndpoint(endpoint.id, { flashTest: e.target.checked }).then(onChanged).catch(onError)}
               />
-              Flash test: all displays flash white together twice a second; film it in slow motion
+              Flash test
             </label>
           </div>
         )}
         {endpoint.player === "mosaic" && !paused && !endpoint.receiver && endpoint.online && !endpoint.receiverUpdate && (
-          <small className="wide-note muted">Starting the Mosaic Receiver on the PC…</small>
+          <small className="muted">Starting the Mosaic Receiver on the PC…</small>
         )}
         {endpoint.receiverUpdate ? (
-          <small className="wide-note warn">Receiver: {endpoint.receiverUpdate}</small>
+          <small className="warn">Receiver: {endpoint.receiverUpdate}</small>
         ) : endpoint.online && receiverVersion ? (
-          <small className="wide-note muted">
+          <small className="muted">
             {endpoint.receiverVersion === receiverVersion
               ? `Receiver up to date (${receiverVersion.slice(0, 8)})`
               : endpoint.receiverVersion
@@ -466,7 +472,7 @@ export function EndpointPanel({
 
       <div className="group">
         <h3>Displays</h3>
-        {endpoint.displays.length === 0 && <small className="muted wide-note">No displays yet. Add one, or a whole group at once.</small>}
+        {endpoint.displays.length === 0 && <small className="muted">No displays yet. Add one, or a whole group at once.</small>}
         {endpoint.displays.map((d, i) => {
           const state = d.error
             ? d.error
@@ -482,7 +488,7 @@ export function EndpointPanel({
                     ? `playing ${d.playing} instead`
                     : "starting…";
           return (
-            <div key={i} className="endpoint-slot wide-note">
+            <div key={i} className="endpoint-slot">
               <div className="slot-head">
                 <span className={`dot ${d.ok ? "on" : endpoint.online ? "warn" : "off"}`} />
                 <b>Display {d.index}</b>
@@ -498,8 +504,8 @@ export function EndpointPanel({
                   {d.shownFrameId ? ` · frame ${d.shownFrameId}` : ""}
                   {d.late ? ` · ${d.late} late` : ""}
                 </small>
-                <button title="Remove this display" onClick={() => save(slots.filter((_, j) => j !== i))}>
-                  ✕
+                <button className="icon-btn" title="Remove this display" onClick={() => save(slots.filter((_, j) => j !== i))}>
+                  <Icon name="trash" size={14} />
                 </button>
               </div>
               <select value={d.output} onChange={(e) => setSlot(i, { output: e.target.value })}>
@@ -565,8 +571,8 @@ export function EndpointPanel({
                   className="row"
                   title="Bezel correction: the gap from the edge of one picture to the edge of the next (both bezels), in pixels of the stream. That much of the picture is left out between the screens, so lines run straight across them. Applies to every screen of this grid."
                 >
-                  {d.part.cols > 1 && <NumberField label="Bezel gap across (px)" value={d.part.gapX ?? 0} onCommit={(gapX) => setGap(d, { gapX })} />}
-                  {d.part.rows > 1 && <NumberField label="Bezel gap down (px)" value={d.part.gapY ?? 0} onCommit={(gapY) => setGap(d, { gapY })} />}
+                  {d.part.cols > 1 && <NumberField label="Gap across (px)" value={d.part.gapX ?? 0} onCommit={(gapX) => setGap(d, { gapX })} />}
+                  {d.part.rows > 1 && <NumberField label="Gap down (px)" value={d.part.gapY ?? 0} onCommit={(gapY) => setGap(d, { gapY })} />}
                 </div>
               )}
             </div>
@@ -582,12 +588,14 @@ export function EndpointPanel({
               checked={(endpoint.identifySecondsLeft ?? 0) > 0}
               onChange={(e) => api.identifyEndpoint(endpoint.id, e.target.checked).then(onChanged).catch(onError)}
             />
-            Identify screens: each screen shows its number instead of its picture
+            Identify screens
             {(endpoint.identifySecondsLeft ?? 0) > 0 ? ` (on, ${Math.ceil((endpoint.identifySecondsLeft ?? 0) / 60)} min left)` : ""}
           </label>
         )}
-        <div className="row buttons">
-          <button onClick={() => save([...slots, { screen: "", output: nextFree() }])}>+ Display</button>
+        <button onClick={() => save([...slots, { screen: "", output: nextFree() }])}>
+          <Icon name="plus" size={13} /> Display
+        </button>
+        <div className="row">
           <select
             value=""
             title="Four screens showing one output's picture as a 2×2: one stream, cut up by the receiver"
@@ -623,19 +631,21 @@ export function EndpointPanel({
           </select>
         </div>
         {endpoint.online && endpoint.screens.length > 0 && endpoint.displays.length > endpoint.screens.length && (
-          <small className="warn wide-note">
+          <small className="warn">
             {endpoint.displays.length} displays but the PC has only {endpoint.screens.length} screen(s).
           </small>
         )}
       </div>
 
+      <div className="group">
       <small className="muted">
         The PC sets itself up within a few seconds: one Studio Monitor per display, full screen on its screen, playing the
         output's stream. Its own dashboard then shows it as managed here.
       </small>
       <button className="danger" onClick={async () => (await dialog.confirm(`Remove endpoint "${endpoint.name}"?`, { message: "The PC keeps showing what it shows now, and goes back to manual setup.", okLabel: "Remove", danger: true })) && api.deleteEndpoint(endpoint.id).then(() => (onClose(), onChanged())).catch(onError)}>
-        Remove endpoint
+        <Icon name="trash" size={14} /> Remove endpoint
       </button>
+      </div>
     </div>
   );
 }

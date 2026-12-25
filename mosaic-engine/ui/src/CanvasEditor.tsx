@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { Layout, Rect } from "./api";
+import { Icon } from "./Icons";
 import { LivePreview } from "./LivePreview";
 
 type Handle = "move" | "rotate" | "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
@@ -135,6 +137,7 @@ export function CanvasEditor({
   selectedId,
   snap,
   smart,
+  zoomBar,
   onSelect,
   onRectChange,
   onAngleChange,
@@ -148,6 +151,7 @@ export function CanvasEditor({
   selectedId: string | null;
   snap: number;
   smart: boolean;
+  zoomBar: HTMLElement | null; // where in the toolbar the zoom buttons go
   onSelect: (id: string | null) => void;
   onRectChange: (id: string, rect: Rect, final: boolean) => void;
   onAngleChange: (id: string, angle: number, final: boolean) => void;
@@ -423,7 +427,46 @@ export function CanvasEditor({
     return () => (window.removeEventListener("keydown", down), window.removeEventListener("keyup", up));
   });
 
+  // The chosen frame's position and size, upright whatever its tilt.
+  const chosen = multi.length < 2 ? items.find((it) => it.id === selectedId) : undefined;
+  const sizeTag = (() => {
+    if (!chosen) return null;
+    const r = shift(live[chosen.id] ?? chosen.rect, chosen.group, chosen.id);
+    const a = liveAngle[chosen.id] ?? chosen.angle;
+    const t = (a * Math.PI) / 180;
+    const reach = (Math.abs(r.w * Math.sin(t)) + Math.abs(r.h * Math.cos(t))) / 2;
+    // Inside the frame where there's room, so it doesn't cover the name of the one below.
+    const inside = !a && r.h * scale > 70 && r.w * scale > 170;
+    return (
+      <span className="size-tag" style={{ left: (r.x + r.w / 2) * scale, top: (r.y + r.h / 2 + reach) * scale + (inside ? -26 : 8) }}>
+        {`${r.x}, ${r.y}   ${r.w} × ${r.h}${a ? `   ${+a.toFixed(1)}°` : ""}`}
+      </span>
+    );
+  })();
+
+  const zoomButtons = (
+    <>
+      <button onClick={() => zoomAt(0.8)} title="Zoom out (-)" aria-label="Zoom out">
+        <Icon name="minus" size={14} />
+      </button>
+      <span className="zoom-value" title="Zoom (relative to fitting the canvas)">
+        {Math.round((view?.zoom ?? 1) * 100)}%
+      </span>
+      <button onClick={() => zoomAt(1.25)} title="Zoom in (+)" aria-label="Zoom in">
+        <Icon name="plus" size={14} />
+      </button>
+      <button onClick={() => setView(null)} title="Fit the canvas (Shift+1)">
+        Fit
+      </button>
+      <button disabled={!selectedRect} onClick={() => selectedRect && zoomTo(selectedRect)} title="Zoom to the selection, or its whole group (Shift+2)">
+        Selection
+      </button>
+    </>
+  );
+
   return (
+    <>
+    {zoomBar && createPortal(zoomButtons, zoomBar)}
     <div
       className={`stage${panning ? " panning" : ""}`}
       ref={stageRef}
@@ -438,23 +481,6 @@ export function CanvasEditor({
         zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - r.left, e.clientY - r.top);
       }}
     >
-      <div className="zoom-bar" onPointerDown={(e) => e.stopPropagation()}>
-        <button onClick={() => zoomAt(0.8)} title="Zoom out (-)">
-          −
-        </button>
-        <span className="zoom-value" title="Zoom (relative to fitting the canvas)">
-          {Math.round((view?.zoom ?? 1) * 100)}%
-        </span>
-        <button onClick={() => zoomAt(1.25)} title="Zoom in (+)">
-          +
-        </button>
-        <button onClick={() => setView(null)} title="Fit the canvas (Shift+1)">
-          Fit
-        </button>
-        <button disabled={!selectedRect} onClick={() => selectedRect && zoomTo(selectedRect)} title="Zoom to the selection, or its whole group (Shift+2)">
-          Selection
-        </button>
-      </div>
       <div className="canvas" style={{ width: cw * scale, height: ch * scale, left: origin.x, top: origin.y }}>
         <LivePreview target="canvas" className="canvas-preview" />
         {items.map((it) => {
@@ -476,11 +502,12 @@ export function CanvasEditor({
               }}
               onPointerDown={(e) => begin(e, it, "move")}
             >
-              <span className="slice-label" style={{ background: it.color }}>
-                {it.label}
+              <span className="slice-label" title={it.label}>
+                <i style={{ background: it.color }} />
+                <span>{it.label}</span>
               </span>
               <span className="slice-size">
-                {r.x},{r.y} {r.w}×{r.h}
+                {r.x}, {r.y} &nbsp;{r.w} × {r.h}
               </span>
               {selected &&
                 (["n", "s", "e", "w", "ne", "nw", "se", "sw"] as Handle[]).map((h) => (
@@ -500,11 +527,12 @@ export function CanvasEditor({
               return (
                 <div key={g.id} className="group-frame" style={{ left: r.x * scale, top: r.y * scale, width: r.w * scale, height: r.h * scale }}>
                   <span className="group-tab" title="Drag to move the whole group" onPointerDown={(e) => beginGroup(e, g)}>
-                    ⠿ {g.name}
+                    <Icon name="grip" size={11} /> {g.name}
                   </span>
                 </div>
               );
             })}
+        {sizeTag}
         {guides.x.map((x, i) => (
           <div key={`gx${i}`} className="guide v" style={{ left: x * scale }} />
         ))}
@@ -519,5 +547,6 @@ export function CanvasEditor({
         />
       )}
     </div>
+    </>
   );
 }
