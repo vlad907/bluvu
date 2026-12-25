@@ -279,11 +279,11 @@ Pictures the media server's GPU draws itself: no file, no decoding, no NDI strea
 background, or in a group's slot, with `effect` where a stream's `ndiName` would go:
 
 ```json
-{ "effect": { "id": "flag", "colors": ["#b3121d", "#f2f2f2", "#0b1f4b"], "speed": 0.8, "brightness": 0.9 } }
+{ "effect": { "id": "silk", "colors": ["#b3121d", "#f2f2f2", "#0b1f4b"], "speed": 0.8, "brightness": 0.9 } }
 ```
 
-- `"effect": "flag"` alone plays it in its own colours. `GET /api/effects` lists the ids and names.
-- Several taking turns: `{"effect": {"cycle": ["pour", "stadium", "silk"], "everyMinutes": 5}}`.
+- `"effect": "silk"` alone plays it in its own colours. `GET /api/effects` lists the ids and names.
+- Several taking turns: `{"effect": {"cycle": ["pour", "sunset", "silk"], "everyMinutes": 5}}`.
 - `speed` 0.1 to 4, `brightness` 0.1 to 1.5 (1 = as designed).
 - Changing from one to another fades by itself; `transitionMs` is only needed coming from something else.
 - `effect` is in the reply, and in `GET /api/control`, only while one is chosen.

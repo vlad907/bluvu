@@ -1,117 +1,96 @@
 // The animated backgrounds, in the order the editor lists them. See effects.hpp.
 // {id, name, about, origin, largest size drawn, colours, code}
 
-{"pour", "Fresh pour", "A cold pint up close: bubbles rising into the foam.", "new", kFine,
+{"pour", "Fresh pour", "A glass of beer poured from the bottom of the wall to the top, foam and all, then emptied and poured again.", "new", kFine,
  {{{0.98f, 0.62f, 0.08f}, {0.55f, 0.20f, 0.02f}, {1.00f, 0.95f, 0.82f}}}, R"SHADER(
-float bubbles(float2 p, float t, float size, float z) {
+float bubbles(float2 p, float t, float size, float z, float most) {
     float2 q = p / size;
     float col = floor(q.x);
     float speed = 0.5 + 0.9 * fxHash2(float2(col, 1.0), z);
     q.y -= t * speed * 0.12 / size + 40.0 * fxHash2(float2(col, 2.0), z);
     float row = floor(q.y);
     float h = fxHash2(float2(col, row), z + 3.0);
-    if (h > 0.42) return 0.0;
-    float r = 0.10 + 0.55 * h;
+    float here = smoothstep(most, most - 0.05, h);
+    if (here <= 0.0) return 0.0;
+    float r = 0.10 + 0.55 * min(h, 0.42);
     float2 at = float2(0.5 + 0.16 * sin(t * 1.3 + 6.28 * fxHash2(float2(col, row), z + 5.0)), 0.5);
     float2 d = (float2(q.x - col, q.y - row) - at) / r;
     float len = length(d);
     float rim = smoothstep(1.0, 0.86, len) * smoothstep(0.45, 1.0, len);
     float glint = smoothstep(0.30, 0.05, length(d - float2(-0.38, 0.42)));
-    return rim * 0.55 + glint * 0.9;
+    return (rim * 0.55 + glint * 0.9) * here;
 }
-float3 effect(float2 p, float2 res, float t, float3 a, float3 b, float3 c) {
-    float y = p.y + 0.5;
-    float glow = fxNoise3(float2(p.x * 1.1, p.y * 0.7 - t * 0.03), t * 0.08);
-    float3 col = lerp(b, a, saturate(y * 0.75 + 0.55 * glow - 0.1));
-    col = col * (0.75 + 0.35 * glow);
-    float up = smoothstep(-0.1, 0.5, y);
-    float bub = bubbles(p, t, 0.022, 1.0) * 0.5 + bubbles(p + 0.31, t * 1.15, 0.040, 9.0) * 0.8 + bubbles(p + 0.77, t * 1.3, 0.085, 17.0);
-    col += lerp(a, c, 0.7) * bub * (0.35 + 0.5 * up);
-    // The head: a slow, lumpy edge with small cells in it.
-    float edge = 0.685 + 0.030 * sin(p.x * 3.0 + t * 0.25) + 0.045 * fxNoise3(float2(p.x * 7.0, 1.0), t * 0.2);
-    float foam = smoothstep(edge - 0.012, edge + 0.012, y);
-    float cells = fxNoise3(p * 38.0, t * 0.35) * 0.6 + fxNoise3(p * 90.0, t * 0.5 + 4.0) * 0.4;
-    float3 head = lerp(c, lerp(c, a, 0.35), 0.75 * (1.0 - cells)) * lerp(0.90, 1.04, smoothstep(edge, edge + 0.12, y));
-    col = lerp(col * (1.0 - 0.25 * smoothstep(edge - 0.07, edge, y)), head, foam);
-    return col;
-}
-)SHADER"},
-
-{"stadium", "Stadium night", "Floodlights and drifting haze over a striped field.", "new", kMedium,
- {{{0.80f, 0.90f, 1.00f}, {0.05f, 0.40f, 0.14f}, {0.05f, 0.10f, 0.26f}}}, R"SHADER(
+// One round is 50 seconds: poured until 21, full until 40, emptied by 47.
 float3 effect(float2 p, float2 res, float t, float3 a, float3 b, float3 c) {
     float wide = res.x / res.y;
-    float hor = -0.10;
-    float haze = fxFbm(float2(p.x * 1.6 - t * 0.05, p.y * 2.6), t * 0.05);
-    float3 col = c * (0.35 + 0.9 * smoothstep(0.65, -0.15, p.y)) * (0.7 + 0.6 * haze);
-    if (p.y < hor) {
-        float z = 0.16 / (hor - p.y + 0.015);
-        float distant = smoothstep(0.02, 0.16, hor - p.y);  // the stripes blur together far away
-        float s = p.x * z * 1.3 + 0.5;  // mown stripes running away from us
-        float stripe = lerp(0.5, smoothstep(0.02, 0.02 + 0.05 * z, 0.25 - abs(frac(s) - 0.5) + 0.02), distant);
-        float blades = 0.85 + 0.3 * fxNoise(float2(p.x * 160.0 * z, p.y * 260.0));
-        float mark = smoothstep(0.035 + 0.02 * z, 0.015, abs(frac(z * 1.1) - 0.5)) * 0.55 * distant;
-        float lit = 0.40 + 0.75 * smoothstep(0.0, 0.35, hor - p.y);
-        col = b * lerp(0.62, 1.0, stripe) * blades * lit + a * mark * lit;
-        col = lerp(col, a * 0.35, exp(-(hor - p.y) * 16.0) * 0.6);
-    } else {
-        // The stand: a dark band of seats with a few phone lights in it.
-        float top = 0.02 + 0.05 * p.x * p.x / (wide * wide * 0.25);
-        if (p.y < top) {
-            float2 cell = floor(p * 150.0);
-            float2 off = frac(p * 150.0) - 0.5;
-            float h = fxHash2(cell, 4.0);
-            float on = step(0.985, h) * (0.5 + 0.5 * sin(t * (0.6 + h) + h * 900.0));
-            col = c * 0.30 + a * 0.04 * fxHash2(cell, 2.0) + a * on * 1.1 * smoothstep(0.45, 0.10, length(off));
-        }
-    }
-    // Four towers, each a bank of lamps, a glow and a slow beam.
-    for (int i = 0; i < 4; i++) {
-        float k = float(i);
-        float x = (k - 1.5) * wide * 0.29;
-        float2 at = float2(x, 0.215 - 0.02 * abs(k - 1.5));
-        float2 d = p - at;
-        float bank = 0.0;
-        float2 q = float2(d.x / 0.026, d.y / 0.026);
-        if (abs(q.x) < 2.5 && abs(q.y) < 1.5) {
-            float2 f = frac(q + 0.5) - 0.5;
-            bank = smoothstep(0.42, 0.20, length(f));
-        }
-        float r = length(d);
-        float toward = atan2(-x * 0.55 - d.x * 0.0, 1.0) + 0.12 * sin(t * 0.17 + k * 2.1);
-        float2 axis = float2(sin(toward), -cos(toward));
-        float along = dot(d, axis);
-        float side = abs(d.x * axis.y - d.y * axis.x);
-        float beam = along > 0.0 ? exp(-side * side / (0.0025 + 0.05 * along * along)) * exp(-along * 1.5) : 0.0;
-        col += a * (bank * 1.1 + 0.020 / (r * r * 6.0 + 0.030) + beam * (0.10 + 0.35 * haze));
-    }
-    return col;
-}
-)SHADER"},
+    float turn = floor(t / 50.0);
+    float s = t - turn * 50.0;
+    float fill = saturate((s - 0.7) / 20.3);
+    fill = lerp(fill, fill * fill * (3.0 - 2.0 * fill), 0.45);
+    float gone = smoothstep(40.0, 47.0, s);
+    float pouring = smoothstep(0.5, 2.0, s) * smoothstep(21.5, 18.5, s);
+    float full = fill * (1.0 - gone);
+    float level = lerp(-0.66, 0.16, full);  // the foam rises on past the top edge
+    float head = 0.055 + 0.12 * full + 0.20 * full * full * full + 0.02 * pouring;
 
-{"flag", "Team flag", "Cloth in three colours rippling in the wind. Set it to a team's colours.", "new", kMedium,
- {{{0.72f, 0.04f, 0.10f}, {0.93f, 0.93f, 0.95f}, {0.03f, 0.12f, 0.36f}}}, R"SHADER(
-float cloth(float2 p, float t) {
-    float w = fxNoise3(p * float2(0.9, 0.7) - float2(t * 0.25, 0.0), t * 0.15);
-    return 0.55 * sin(p.x * 4.2 + p.y * 1.7 - t * 1.25 + 3.0 * w) + 0.28 * sin(p.x * 8.3 - p.y * 3.1 - t * 1.9 + 4.0 * w) + 0.5 * w;
-}
-float3 effect(float2 p, float2 res, float t, float3 a, float3 b, float3 c) {
-    float h = cloth(p, t);
-    float e = 0.004;
-    float2 slope = float2(cloth(p + float2(e, 0.0), t) - h, cloth(p + float2(0.0, e), t) - h) / e;
-    float2 q = p + slope * 0.012 + float2(0.0, 0.035 * h);
-    float s = (q.y + q.x * 0.22) * 3.0 + 0.5;  // three broad diagonal bands, repeating
-    float k = s - 3.0 * floor(s / 3.0);
-    float w = 0.012;
-    float3 dye = lerp(a, b, smoothstep(1.0 - w, 1.0 + w, k));
-    dye = lerp(dye, c, smoothstep(2.0 - w, 2.0 + w, k));
-    dye = lerp(dye, a, smoothstep(3.0 - w, 3.0, k));
-    float3 n = normalize(float3(-slope.x * 0.16, -slope.y * 0.16, 1.0));
-    float3 l = normalize(float3(-0.55, 0.5, 0.75));
-    float lit = saturate(dot(n, l));
-    float shine = pow(saturate(dot(n, normalize(l + float3(0.0, 0.0, 1.0)))), 28.0);
-    float weave = 0.97 + 0.03 * sin(q.x * 900.0) * sin(q.y * 900.0);
-    return dye * (0.22 + 0.95 * lit) * weave + shine * 0.16;
+    // Where the beer comes in: another place each round.
+    float sx = (fxHash2(float2(turn, 3.0), 8.0) - 0.5) * wide * 0.62;
+    float dx = p.x - sx;
+    float close = exp(-dx * dx * 14.0);
+
+    // The surface rocks while it is poured, and calms down after.
+    float rock = 0.25 + pouring + 0.6 * gone * (1.0 - gone) * 4.0;
+    float wave = 0.010 * sin(p.x * 4.2 + t * 1.7) + 0.007 * sin(p.x * 9.0 - t * 2.3);
+    float surf = level + rock * wave - 0.030 * close * pouring + 0.012 * (fxNoise3(float2(p.x * 9.0, 2.0), t * 0.8) - 0.5);
+    float top = surf + head + rock * 0.5 * wave + 0.035 * close * pouring + 0.040 * (fxNoise3(float2(p.x * 6.0, 5.0), t * 0.45) - 0.5) + 0.014 * (fxNoise3(float2(p.x * 23.0, 9.0), t * 0.6) - 0.5);
+
+    // The empty glass: dark, with a warm light from below and two soft reflections.
+    float y = p.y + 0.5;
+    float3 col = b * (0.10 + 0.34 * exp(-y * 2.2) + 0.10 * fxNoise(float2(p.x * 1.3 + 4.0, p.y * 0.8)));
+    col += lerp(a, c, 0.6) * 0.045 * (smoothstep(0.10, 0.0, abs(p.x + wide * 0.36 + 0.05 * p.y)) + 0.6 * smoothstep(0.05, 0.0, abs(p.x - wide * 0.41 + 0.05 * p.y)));
+    // A thin film of foam runs down the glass after the beer.
+    float film = 0.6 + 0.4 * fxNoise(float2(p.x * 13.0, p.y * 2.5));
+    col += c * 0.30 * film * exp(-max(p.y - top, 0.0) * 5.0) * smoothstep(40.0, 42.0, s) * smoothstep(49.5, 45.5, s);
+
+    // The stream.
+    float from = 0.62 - 1.35 * smoothstep(0.0, 1.0, s) * step(s, 25.0);
+    float until = 0.62 - 0.9 * saturate((s - 20.4) / 0.8);
+    float w = 0.030 + 0.012 * saturate(p.y - surf) + 0.0035 * sin(p.y * 21.0 + t * 9.0) + 0.006 * (fxNoise(float2(3.0, p.y * 6.0 + t * 5.0)) - 0.5);
+    float cx = dx - 0.005 * sin(p.y * 7.0 + t * 4.0);
+    float jet = smoothstep(w, w - 0.004, abs(cx)) * smoothstep(from - 0.01, from + 0.03, p.y) * smoothstep(until + 0.02, until - 0.02, p.y);
+    float across = cx / w;
+    float streak = fxNoise(float2(across * 4.0 + 9.0, p.y * 3.0 + t * 4.5));
+    float3 beer = lerp(b, a, 0.55 + 0.45 * streak) * (0.80 + 0.35 * (1.0 - across * across));
+    beer += c * (0.55 * smoothstep(0.22, 0.0, abs(across + 0.45)) + 0.22 * smoothstep(0.15, 0.0, abs(across - 0.6))) * (0.6 + 0.6 * streak);
+
+    // The beer in the glass.
+    if (p.y < surf + 0.02) {
+        float glow = fxNoise3(float2(p.x * 1.1, p.y * 0.7 - t * 0.03), t * 0.08);
+        float3 deep = lerp(b, a, saturate(y * 0.75 + 0.55 * glow - 0.02 + 0.15 * pouring)) * (0.75 + 0.35 * glow);
+        // Below the stream it churns: a cloud of fine bubbles that spreads as it sinks.
+        float below = max(surf - p.y, 0.0);
+        float spread = 0.05 + 0.45 * below;
+        float cloud = exp(-dx * dx / (spread * spread)) * exp(-below * 2.6) * pouring;
+        float churn = fxFbm(float2(dx * 6.0, p.y * 5.0 + t * 0.9), t * 0.7);
+        deep = lerp(deep, lerp(a, c, 0.55), saturate(cloud * (0.25 + 1.1 * churn)));
+        float most = 0.40 + 0.14 * pouring;
+        float bub = bubbles(p, t, 0.022, 1.0, most) * 0.5 + bubbles(p + 0.31, t * 1.15, 0.040, 9.0, most) * 0.8 + bubbles(p + 0.77, t * 1.3, 0.085, 17.0, most * 0.8);
+        deep += lerp(a, c, 0.7) * bub * (0.35 + 0.5 * smoothstep(-0.1, 0.5, y));
+        deep = deep * (1.0 - 0.25 * smoothstep(surf - 0.07, surf, p.y));
+        col = lerp(deep, col, smoothstep(surf, surf + 0.008, p.y));
+    }
+    // The foam on it.
+    float foam = smoothstep(surf - 0.010, surf + 0.012, p.y) * smoothstep(top + 0.005, top - 0.005, p.y);
+    if (foam > 0.0) {
+        float2 q = float2(p.x, p.y - level);  // it rides up with the beer
+        float cells = fxNoise3(q * 38.0, t * 0.35) * 0.6 + fxNoise3(q * 90.0, t * 0.5 + 4.0) * 0.4;
+        float3 froth = lerp(c, lerp(c, a, 0.35), 0.75 * (1.0 - cells)) * lerp(0.86, 1.04, smoothstep(surf, surf + 0.10, p.y));
+        froth = froth * lerp(1.0, 0.86, smoothstep(top - 0.018, top, p.y));
+        col = lerp(col, froth, foam);
+    }
+    // In front of the foam's back edge, gone where it dives in.
+    col = lerp(col, beer, jet * smoothstep(surf + head * 0.25, surf + head * 0.65, p.y));
+    return col;
 }
 )SHADER"},
 

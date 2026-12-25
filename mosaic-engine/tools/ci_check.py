@@ -623,8 +623,8 @@ with tempfile.TemporaryDirectory() as tmp:
             bg = call("POST", "/api/background", {"effect": e})
             ready = wait_for(lambda: shown().get("effect") == e and shown().get("status") == "ok", timeout=60, every=0.1)
             slow.append((round(time.time() - t0, 1), e))
-            img = frame("out-3")
-            check(bg["effect"]["id"] == e and ready and spread(img) > 40, f"{e} compiles and draws a picture ({shown().get('status')}, {shown().get('width')}x{shown().get('height')})")
+            seen = wait_for(lambda: spread(frame("out-3")) > 40, timeout=20)  # the pour starts with an empty glass
+            check(bg["effect"]["id"] == e and ready and seen, f"{e} compiles and draws a picture ({shown().get('status')}, {shown().get('width')}x{shown().get('height')})")
             try:  # to look at afterwards (kept with the run); a slow software renderer may not answer in time
                 jpg = get("/api/outputs/out-3/snapshot.jpg")[1]
                 with open(os.path.join(args.out, f"effect-{e}.jpg"), "wb") as f:
@@ -641,16 +641,16 @@ with tempfile.TemporaryDirectory() as tmp:
             pts = [pixel(img, x, y) for x in range(20, img[0] - 20, 41) for y in range(20, img[1] - 20, 37)]
             return max(p[0] for p in pts) > 120 and max(max(p[1], p[2]) for p in pts) < 24
         check(wait_for(only_red, timeout=20), "and drawn in them")
-        bg = call("POST", "/api/background", {"effect": {"cycle": ["silk", "flag", "no-such-effect"], "everyMinutes": 0.2}})
-        check(bg["effect"]["id"] == "silk" and bg["effect"]["cycle"] == ["silk", "flag"], f"several take turns, ones this version doesn't have left out ({bg['effect']})")
+        bg = call("POST", "/api/background", {"effect": {"cycle": ["silk", "liquid", "no-such-effect"], "everyMinutes": 0.2}})
+        check(bg["effect"]["id"] == "silk" and bg["effect"]["cycle"] == ["silk", "liquid"], f"several take turns, ones this version doesn't have left out ({bg['effect']})")
         seen, t0 = [], time.time()
         def turn():
             now_on = shown().get("effect")
-            if now_on in ("silk", "flag") and (not seen or seen[-1] != now_on):
+            if now_on in ("silk", "liquid") and (not seen or seen[-1] != now_on):
                 seen.append(now_on)
             return len(seen) >= 3
         wait_for(turn, timeout=60)
-        check(seen[:3] in (["silk", "flag", "silk"], ["flag", "silk", "flag"]), f"and one follows the other ({seen}, {time.time() - t0:.0f} s, {shown()})")
+        check(seen[:3] in (["silk", "liquid", "silk"], ["liquid", "silk", "liquid"]), f"and one follows the other ({seen}, {time.time() - t0:.0f} s, {shown()})")
         call("POST", "/api/background", {"on": False})
         check(wait_for(lambda: "hidden" in shown().get("status", ""), timeout=10), "switched off, it isn't drawn")
         for x in others:

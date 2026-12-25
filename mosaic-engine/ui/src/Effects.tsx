@@ -59,7 +59,7 @@ class EffectPainter {
 // on the media server itself, whose GPU has better things to do).
 function Preview({ painter, fx, look, moving }: { painter: EffectPainter; fx: EffectInfo; look: EffectLook; moving: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const clock = useRef(31);
+  const clock = useRef(14);
   const colors = look.colors.length === 3 ? look.colors : fx.colors;
   useEffect(() => {
     const c = ref.current;
