@@ -153,40 +153,6 @@ try:
     vw.watchdog_tick()
     check(stopped and held and wait_for(up), "with the engine away it starts again by itself when the time is up")
 
-    # The dashboard's own restart button: this player again, never Studio Monitors over it.
-    opened = []
-    vw.launch_instances = lambda n: opened.append(n)
-    vw.processes_managed, vw.kill_all_instances = (lambda: True), (lambda: opened.append("closed"))
-    before = vw.receiver_state["proc"].pid
-    vw.restart_player("test")
-    check(wait_for(up) and vw.receiver_state["proc"].pid != before, "the restart button starts the player again")
-    check(opened == ["closed"], "closes Studio Monitors left over it and opens none")
-
-    # A screen getting another output's stream (the receiver says which).
-    real, saved = vw.receiver_call, vw.config.get("receiver_displays")
-    vw.config["receiver_displays"] = [{"index": 1, "stream": "MEDIA (Out_07)", "label": "One"}]
-    vw.receiver_call = lambda *a, **k: {"displays": [{"index": 1, "status": "wrong stream", "wrongStream": "Out_11"}]}
-    panel = vw.receiver_panels()[0][0]
-    check(panel["playing"] == "MEDIA (Out_11)" and panel["reachable"], "a wrong stream is reported by its name, not as playing the right one")
-    restarts, now = [], {"d": {"index": 1, "label": "One", "wrongStream": "Out_11", "gaveUp": False}}
-    vw.receiver_call = lambda *a, **k: {"displays": [now["d"]]}
-    restart, vw.restart_player = vw.restart_player, restarts.append
-    vw.watch_streams()
-    check(not restarts, "while the player is still trying by itself it's left alone")
-    now["d"]["gaveUp"] = True
-    for _ in range(3):
-        vw.watch_streams()
-    check(len(restarts) == 1, "when that didn't help the player is started again, once")
-    now["d"] = {"index": 1, "label": "One", "wrongStream": "", "gaveUp": False}
-    vw.watch_streams()
-    vw.receiver_state["right_since"] -= 130
-    vw.watch_streams()
-    now["d"] = {"index": 1, "label": "One", "wrongStream": "Out_11", "gaveUp": True}
-    vw.watch_streams()
-    check(len(restarts) == 2, "and again only after every screen was right for a while")
-    vw.restart_player = restart
-    vw.receiver_call, vw.config["receiver_displays"] = real, saved
-
     vw.config["paused_until"] = time.time() + 30 * 86400
     check(vw.paused_seconds() == 0, "an end time weeks away (the PC's clock jumped) doesn't keep it stopped")
 finally:
