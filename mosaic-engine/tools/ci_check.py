@@ -14,6 +14,7 @@ Runs the engine on a frozen test pattern and checks real pixels:
   - image sources, the signal-loss fallback image, and layout history / restore
   - a video file: plays, pauses, restarts and loops (skipped where Media Foundation is missing)
   - endpoints: check-in, assignment and status of a receiving PC
+  - a celebration: sweeps over every output, lands its word, and leaves the picture as it was
   - every rendered frame reached every output (no partial frames)
   - an NDI stream that can't start at first keeps trying, and comes up by itself
 
@@ -297,6 +298,63 @@ with tempfile.TemporaryDirectory() as tmp:
         check(seen, f"mid-crossfade is a mix {mid}")
         check(wait_for(lambda: close(pixel(frame("out-1"), *spot), (0, 0, 255), 12), timeout=15), "crossfade ends on the new scene")
         call("POST", "/api/scenes/pattern-only/recall")
+
+        print("celebration across every screen:", flush=True)
+        pause(1.0)
+        # "at" holds it still. 0.3 s in it is night on every screen; at 0.7 s the lights are on in the first half.
+        # It is one picture over all four (out-1 and out-2 above, out-3 and out-4 below).
+        far = (1800, 1000)
+        before_far = pixel(frame("out-4"), *far)
+        def light(oid):
+            """How bright the output is on average, 0 to 255 (out-1 has a colour correction from before, so not that one)."""
+            img = frame(oid)
+            return sum(sum(pixel(img, x, y)) for x in range(60, 1900, 80) for y in range(40, 1060, 60)) / (23 * 17 * 3)
+        st = call("POST", "/api/celebrate", {"name": "TEAM", "color": "#00c000", "ball": False, "at": 0.3})
+        check(st.get("started") and st.get("screens") == 4, f"it starts on the canvas's four screens ({st})")
+        pause(1.0)
+        check(light("out-3") < 4 and light("out-4") < 4, f"night falls ({light('out-3'):.0f}, {light('out-4'):.0f})")
+        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 0.7})
+        pause(1.0)
+        from_left = light("out-2")
+        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "direction": "left", "at": 0.7})
+        pause(1.0)
+        from_right = light("out-2")
+        check(from_right > from_left + 10, f"the lights strike from the left, or from the right (top right screen: {from_left:.0f}, {from_right:.0f})")
+        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 1.8})
+        pause(1.0)
+        big = light("out-4")
+        check(big > 60, f"the giant letters go by ({big:.0f})")
+        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 4.4})
+        pause(1.0)
+        def bright(img, y):
+            return sum(min(pixel(img, x, y)) > 150 for x in range(100, 1720, 5))
+        img = frame("out-4")
+        above, below = bright(frame("out-2"), 980), bright(img, 250)
+        check(above > 40 and below > 40, f"one word stands across the screens ({above} and {below} of 324 points are bright, above and below the seam)")
+        r_, g_, b_ = (sum(pixel(img, x, 1000)[k] for x in range(100, 1900, 50)) for k in range(3))
+        check(g_ > 1.5 * r_ and g_ > 1.5 * b_, f"in smoke of the team's colour ({r_ // 36}, {g_ // 36}, {b_ // 36})")
+        call("POST", "/api/celebrate", {"word": "BIG WIN", "at": 4.4})
+        pause(1.0)
+        white = bright(frame("out-4"), 250)
+        check(white > 40, f"so does a word of the venue's own ({white})")
+        check(call("DELETE", "/api/celebrate") == {"active": False, "startsInMs": 0, "endsInMs": 0}, "it can be stopped")
+        pause(1.0)
+        check(close(pixel(frame("out-1"), *spot), base, 12) and close(pixel(frame("out-4"), *far), before_far, 12), "and the picture is as before")
+        call("PUT", "/api/security", {"editorPin": "4321"})
+        st = call("POST", "/api/celebrate", {"seconds": 4})
+        check(st.get("started") is True, "this PC may start one without the PIN")
+        try:
+            call("POST", "/api/walls/none/clear")
+            check(False, "other changes still need it")
+        except urllib.error.HTTPError as err:
+            check(err.code == 401, f"other changes still need it ({err.code})")
+        urllib.request.urlopen(urllib.request.Request(BASE + "/api/security", method="PUT", data=b'{"editorPin": ""}',
+                                                      headers={"Content-Type": "application/json", "X-Api-Key": "4321"}), timeout=10).read()
+        check(call("POST", "/api/celebrate", {"seconds": 4}).get("started") is False, "a second press while it plays changes nothing")
+        check(call("GET", "/api/control")["celebration"]["active"] is True, "control panels see that it plays")
+        check(wait_for(lambda: not call("GET", "/api/celebrate")["active"], timeout=8), "and it ends by itself")
+        pause(1.0)
+        check(close(pixel(frame("out-1"), *spot), base, 12), "leaving the picture as before")
 
         print("wall tool (bezel gaps):", flush=True)
         lay = call("PUT", "/api/wall", {"cols": 2, "rows": 1, "outputWidth": 1920, "outputHeight": 1080, "gapX": 100, "fitCanvas": True})

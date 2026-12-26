@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include "audio/audio_outputs.hpp"
+#include "core/celebration.hpp"
 #include "core/layout_store.hpp"
 #include "core/metrics.hpp"
 #include "core/output_channel.hpp"
@@ -62,6 +63,9 @@ public:
     // within `region` (canvas pixels; w/h 0 = the whole canvas, e.g. one wall group's area).
     // Call before changing the layout; returns false if the render thread didn't respond.
     bool captureForTransition(int ms, Rect region = {});
+
+    // Plays a celebration over everything this canvas shows (any thread; null ends the one playing).
+    void celebrate(std::shared_ptr<const Celebration> c);
 
     // Starts a video source from its first frame again (any thread; done on the next frame).
     void restartVideo(const std::string& sourceId);
@@ -158,6 +162,11 @@ private:
     void drawTitle(const SourceConfig& sc, const SourceState& s);
     void renderCanvas(const Layout& layout, const std::set<std::string>& needed, Clock::time_point tick);
     void renderPreviews(const Layout& layout);
+    // Celebration: takes up a new one, ends one that is over; true while it is on the screens.
+    bool updateCelebration(const Layout& layout, Clock::time_point tick);
+    // An output that shows a stream itself, not its patch of the canvas: that picture with the
+    // celebration drawn over it, in place of `src` and `u`.
+    void celebrateOver(const OutputConfig& o, TexId& src, Uniforms& u, Clock::time_point tick);
     void destroySource(SourceState& s);
     std::unique_ptr<VideoSink> makeSink(const std::string& ndiName, std::string& kind);
     void syncDelivered(uint64_t frameId, bool delivered);
@@ -167,6 +176,17 @@ private:
     NdiSystem* ndi_;
     std::string canvasId_;
     std::unique_ptr<AudioOutputs> audio_;
+
+    std::mutex celebrationMutex_;
+    std::shared_ptr<const Celebration> celebrationWanted_;
+    std::shared_ptr<const Celebration> celebration_;  // render thread only, like the rest here
+    CelebrationPainter celebrationPainter_{renderer_};
+    std::vector<CelebrationScreen> celebrationScreens_;
+    struct Overlaid {
+        TexId tex = 0;
+        int w = 0, h = 0;
+    };
+    std::map<std::string, Overlaid> overlaid_;  // by output id, only while it lasts
 
     std::thread thread_;
     std::atomic<bool> running_{false};

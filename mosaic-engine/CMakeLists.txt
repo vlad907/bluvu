@@ -76,6 +76,7 @@ set(ENGINE_SOURCES
   engine/src/core/layout_store.cpp
   engine/src/core/canvases.cpp
   engine/src/core/engine.cpp
+  engine/src/core/celebration.cpp
   engine/src/core/output_channel.cpp
   engine/src/io/null_sink.cpp
   engine/src/api/http_api.cpp
@@ -111,8 +112,27 @@ else()
   message(FATAL_ERROR "Only Windows (Direct3D 11) and macOS (Metal) backends are implemented.")
 endif()
 
+# The celebration's font and pictures, built into the engine as arrays.
+set(_assets "${CMAKE_CURRENT_BINARY_DIR}/generated/celebration_assets.hpp")
+set(_assets_text "#pragma once\nnamespace mosaic::assets {\n")
+foreach(_a "kFont=Anton.ttf")
+  string(REPLACE "=" ";" _a "${_a}")
+  list(GET _a 0 _name)
+  list(GET _a 1 _file)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/assets/${_file}")
+  file(READ "${CMAKE_CURRENT_SOURCE_DIR}/engine/assets/${_file}" _hex HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," _hex "${_hex}")
+  string(APPEND _assets_text "inline constexpr unsigned char ${_name}[] = {${_hex}};\n")
+endforeach()
+# The celebration's pictures, eight bytes to a number: a list of single bytes would take MSVC minutes.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/engine/assets/touchdown.pack")
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/engine/assets/touchdown.pack" _hex HEX)
+string(REGEX REPLACE "(..)(..)(..)(..)(..)(..)(..)(..)" "0x\\8\\7\\6\\5\\4\\3\\2\\1,\n" _hex "${_hex}")
+string(APPEND _assets_text "inline constexpr unsigned long long kTouchdown[] = {${_hex}};\n")
+file(CONFIGURE OUTPUT "${_assets}" CONTENT "${_assets_text}}  // namespace mosaic::assets\n" @ONLY)
+
 add_executable(mosaic_engine ${ENGINE_SOURCES})
-target_include_directories(mosaic_engine PRIVATE engine/src)
+target_include_directories(mosaic_engine PRIVATE engine/src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_include_directories(mosaic_engine SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_link_libraries(mosaic_engine PRIVATE nlohmann_json::nlohmann_json httplib::httplib)
 target_compile_definitions(mosaic_engine PRIVATE MOSAIC_VERSION="${PROJECT_VERSION}")
