@@ -5,7 +5,7 @@ import { FADES } from "./Panels";
 const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 
 /** The media server's version. Asked again whenever the engine comes back, because an update restarts it. */
-function useServerVersion(connected: boolean) {
+export function useServerVersion(connected: boolean) {
   const [version, setVersion] = useState("");
   useEffect(() => {
     if (connected) api.updates().then((u) => setVersion(u.server.version || "unknown"), () => {});
@@ -14,8 +14,7 @@ function useServerVersion(connected: boolean) {
 }
 
 // One line at the bottom of the window: is the engine keeping up? Click for the full view.
-export function StatusBar({ metrics, onOpen }: { metrics: Metrics | null; onOpen: () => void }) {
-  const version = useServerVersion(!!metrics);
+export function StatusBar({ metrics, version, onOpen }: { metrics: Metrics | null; version: string; onOpen: () => void }) {
   const versionText = version && <span className="version" title="The media server's software version">Version {version}</span>;
   if (!metrics)
     return (

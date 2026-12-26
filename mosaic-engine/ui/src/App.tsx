@@ -6,9 +6,9 @@ import { CanvasEditor, shownByPc, type EditMode } from "./CanvasEditor";
 import { EndpointList, EndpointPanel } from "./Endpoints";
 import { Inspector } from "./Inspector";
 import { Icon } from "./Icons";
-import { MonitorView, PresetBar, StatusBar } from "./Monitor";
+import { MonitorView, PresetBar, StatusBar, useServerVersion } from "./Monitor";
 import { LayoutBar, OutputList, ScenesPanel, SourcesPanel } from "./Panels";
-import { SettingsPanel, UnlockDialog } from "./Settings";
+import { SettingsPanel, UnlockDialog, type SettingsTab } from "./Settings";
 import { SourceInspector } from "./SourceInspector";
 import { WallPanel } from "./WallPanel";
 
@@ -34,6 +34,8 @@ export function App() {
   const [multi, setMulti] = useState<string[]>([]); // outputs selected together (bezel correction, moving several)
   const [endpoints, setEndpoints] = useState<EndpointsInfo | null>(null);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const version = useServerVersion(!!metrics);
+  const [settingsPage, setSettingsPage] = useState<{ tab: SettingsTab } | null>(null); // the Settings page to open
   const [error, setError] = useState<string | null>(null);
   const [snap, setSnap] = useState(10);
   const [smartSnap, setSmartSnap] = useState(() => {
@@ -541,7 +543,7 @@ export function App() {
       case "endpoints":
         return <EndpointList layout={layout} info={endpoints} selectedId={endpointId} onSelect={(id) => (setEndpointId(id), setSelectedId(null), setWallEdit(null))} onSetUp={setUpEndpoint} />;
       case "settings":
-        return <SettingsPanel layout={layout} onChanged={reload} onError={onError} />;
+        return <SettingsPanel layout={layout} goTo={settingsPage} onChanged={reload} onError={onError} />;
       case "monitor":
         return (
           <section className="list">
@@ -574,6 +576,7 @@ export function App() {
 
   // The right panel follows the section: an endpoint stays open only under Endpoints, a group under Screens / Presets.
   const openSection = (id: Section) => {
+    setSettingsPage(null);
     setSection(id);
     if (id !== "endpoints") setEndpointId(null);
     if (id !== "screens" && id !== "presets") setWallEdit(null);
@@ -605,6 +608,11 @@ export function App() {
             <span>{label}</span>
           </button>
         ))}
+        <button className="update" onClick={() => (openSection("settings"), setSettingsPage({ tab: "updates" }))} title="Update Mosaic, and which version each PC runs">
+          <Icon name="update" size={18} />
+          <span>Update</span>
+          {version && <small>{version}</small>}
+        </button>
       </nav>
       <aside className="sidebar" ref={sideRef}>{panel}</aside>
       <main className="main">
@@ -661,7 +669,7 @@ export function App() {
         )}
       </main>
       <aside className="right" ref={rightRef}>{right}</aside>
-      <StatusBar metrics={metrics} onOpen={() => openSection("monitor")} />
+      <StatusBar metrics={metrics} version={version} onOpen={() => openSection("monitor")} />
       {unlock && <UnlockDialog onClose={() => (setUnlock(false), reload())} />}
       <DialogHost />
     </div>

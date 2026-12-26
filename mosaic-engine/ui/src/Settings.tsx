@@ -81,27 +81,28 @@ const TABS = [
   ["access", "Access", "Editor PIN and API key"],
   ["updates", "Updates", "Engine and receiver versions"],
 ] as const;
-type Tab = (typeof TABS)[number][0];
+export type SettingsTab = (typeof TABS)[number][0];
 const TAB_KEY = "mosaic.settingsTab";
 
 // Settings section (left panel): canvas, layout history and files, media, signal loss, audio, access, updates.
-export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; onChanged: () => void; onError: (e: unknown) => void }) {
+// `goTo` opens a page from outside; a new object opens it again.
+export function SettingsPanel({ layout, goTo, onChanged, onError }: { layout: Layout; goTo: { tab: SettingsTab } | null; onChanged: () => void; onError: (e: unknown) => void }) {
   const [history, setHistory] = useState<LayoutVersion[]>([]);
   const [media, setMedia] = useState<MediaFile[]>([]);
   const [security, setSecurity] = useState<{ pinSet: boolean; apiKeySet: boolean } | null>(null);
   const [uploading, setUploading] = useState<{ name: string; fraction: number } | null>(null);
   const [folder, setFolder] = useState("");
   // The page opened last is remembered in this browser.
-  const [tab, setTab] = useState<Tab>(() => {
+  const [tab, setTab] = useState<SettingsTab>(() => {
     try {
       const t = localStorage.getItem(TAB_KEY);
-      return TABS.some(([id]) => id === t) ? (t as Tab) : "canvas";
+      return TABS.some(([id]) => id === t) ? (t as SettingsTab) : "canvas";
     } catch {
       return "canvas";
     }
   });
   const menu = useRef<HTMLElement>(null);
-  const openTab = (t: Tab) => {
+  const openTab = (t: SettingsTab) => {
     setTab(t);
     menu.current?.parentElement?.scrollTo(0, 0); // a page starts at its top
     try {
@@ -110,6 +111,9 @@ export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; 
       /* per-browser preference only */
     }
   };
+  useEffect(() => {
+    if (goTo) openTab(goTo.tab);
+  }, [goTo]);
   const importInput = useRef<HTMLInputElement>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
 

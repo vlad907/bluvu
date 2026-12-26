@@ -23,6 +23,7 @@ const paths: Record<string, string> = {
   grip: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01",
   plus: "M12 5v14M5 12h14",
   more: "M5 12h.01M12 12h.01M19 12h.01",
+  update: "M12 3v12M7 10l5 5 5-5M4 20h16",
   close: "M6 6l12 12M18 6L6 18",
   play: "M8 5l11 7-11 7z",
   settings:
