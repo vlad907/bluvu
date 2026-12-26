@@ -5,7 +5,6 @@ import { AudioSection } from "./Audio";
 import { BackgroundSettings } from "./Arrangement";
 import { CanvasSettings } from "./CanvasSettings";
 import { NdiSettings } from "./NdiSettings";
-import { Icon } from "./Icons";
 import { UpdatesSection } from "./Updates";
 
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -81,39 +80,33 @@ const TABS = [
   ["access", "Access", "Editor PIN and API key"],
   ["updates", "Updates", "Engine and receiver versions"],
 ] as const;
-export type SettingsTab = (typeof TABS)[number][0];
+type Tab = (typeof TABS)[number][0];
 const TAB_KEY = "mosaic.settingsTab";
 
 // Settings section (left panel): canvas, layout history and files, media, signal loss, audio, access, updates.
-// `goTo` opens a page from outside; a new object opens it again.
-export function SettingsPanel({ layout, goTo, onChanged, onError }: { layout: Layout; goTo: { tab: SettingsTab } | null; onChanged: () => void; onError: (e: unknown) => void }) {
+export function SettingsPanel({ layout, onChanged, onError }: { layout: Layout; onChanged: () => void; onError: (e: unknown) => void }) {
   const [history, setHistory] = useState<LayoutVersion[]>([]);
   const [media, setMedia] = useState<MediaFile[]>([]);
   const [security, setSecurity] = useState<{ pinSet: boolean; apiKeySet: boolean } | null>(null);
   const [uploading, setUploading] = useState<{ name: string; fraction: number } | null>(null);
   const [folder, setFolder] = useState("");
   // The page opened last is remembered in this browser.
-  const [tab, setTab] = useState<SettingsTab>(() => {
+  const [tab, setTab] = useState<Tab>(() => {
     try {
       const t = localStorage.getItem(TAB_KEY);
-      return TABS.some(([id]) => id === t) ? (t as SettingsTab) : "canvas";
+      return TABS.some(([id]) => id === t) ? (t as Tab) : "canvas";
     } catch {
       return "canvas";
     }
   });
-  const menu = useRef<HTMLElement>(null);
-  const openTab = (t: SettingsTab) => {
+  const openTab = (t: Tab) => {
     setTab(t);
-    menu.current?.parentElement?.scrollTo(0, 0); // a page starts at its top
     try {
       localStorage.setItem(TAB_KEY, t);
     } catch {
       /* per-browser preference only */
     }
   };
-  useEffect(() => {
-    if (goTo) openTab(goTo.tab);
-  }, [goTo]);
   const importInput = useRef<HTMLInputElement>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
 
@@ -179,7 +172,7 @@ export function SettingsPanel({ layout, goTo, onChanged, onError }: { layout: La
 
   return (
     <>
-      <nav ref={menu} className="settings-tabs" role="tablist" aria-label="Settings pages">
+      <nav className="settings-tabs" role="tablist" aria-label="Settings pages">
         {TABS.map(([id, label, title]) => (
           <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => openTab(id)} title={title}>
             {label}
@@ -251,9 +244,7 @@ export function SettingsPanel({ layout, goTo, onChanged, onError }: { layout: La
       <section className="list">
         <div className="list-head">
           <h3>Media</h3>
-          <button onClick={() => uploadInput.current?.click()}>
-            <Icon name="plus" size={13} /> Upload
-          </button>
+          <button onClick={() => uploadInput.current?.click()}>+ Upload</button>
         </div>
         <input
           ref={uploadInput}
@@ -291,13 +282,13 @@ export function SettingsPanel({ layout, goTo, onChanged, onError }: { layout: La
         )}
         {media.map((f) => (
           <div key={f.name} className="list-item">
-            {f.kind === "video" ? <span className="thumb video"><Icon name="play" size={13} /></span> : <img className="thumb" src={`/api/media/${encodeURIComponent(f.name)}`} alt="" />}
+            {f.kind === "video" ? <span className="thumb video">▶</span> : <img className="thumb" src={`/api/media/${encodeURIComponent(f.name)}`} alt="" />}
             <div className="list-text">
               <div>{f.name}</div>
               <small>{kb(f.bytes)}</small>
             </div>
-            <button className="icon-btn" title="Delete" onClick={async () => (await dialog.confirm(`Delete ${f.name}?`, { message: "Layers and slates that use it show nothing.", okLabel: "Delete", danger: true })) && api.deleteMedia(f.name).then(loadMedia).catch(onError)}>
-              <Icon name="trash" size={14} />
+            <button title="Delete" onClick={async () => (await dialog.confirm(`Delete ${f.name}?`, { message: "Layers and slates that use it show nothing.", okLabel: "Delete", danger: true })) && api.deleteMedia(f.name).then(loadMedia).catch(onError)}>
+              ✕
             </button>
           </div>
         ))}

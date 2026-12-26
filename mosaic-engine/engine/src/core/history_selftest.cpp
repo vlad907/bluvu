@@ -56,9 +56,6 @@ int historySelfTest() {
     d["inputs"][0]["dropped"] = 7;
     e = deriveEvents(a, d, st);
     check(e.size() == 1 && has(e, "input", "7 frames dropped"), "frames dropped on the way in");
-    d["inputs"][0]["dropped"] = 0, d["inputs"][0]["moved"] = 1;
-    e = deriveEvents(a, d, st);
-    check(e.size() == 1 && has(e, "input", "BOX1 came back at another network address"), "an input that came back at another address");
 
     // An input delivering fewer frames than it says it sends.
     {

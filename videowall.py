@@ -27,7 +27,6 @@ import tempfile
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -841,33 +840,6 @@ def mosaic_status(host):
     }
 
 
-def mosaic_place():
-    """Where this PC's screens are in the mosaic, for the dashboard's picture of it: the canvas and
-    every output's frame on it, which PC shows each, and this PC's own displays."""
-    canvas = endpoint_state.get("canvas")
-    if not endpoint_managed() or not canvas:
-        return {"canvas": None}
-    layout = mosaic_get("/api/layout?canvas=" + urllib.parse.quote(str(canvas), safe=""), timeout=3)
-    if not isinstance(layout, dict) or not layout.get("canvas"):
-        return endpoint_state.get("place") or {"canvas": None}  # the media server is away: as it was
-    mine = endpoint_state["endpoint"].get("id")
-    shown_by = {}
-    for e in layout.get("endpoints") or []:
-        for d in e.get("displays") or []:
-            if d.get("output") and e.get("id") != mine and e.get("name") not in shown_by.setdefault(d["output"], []):
-                shown_by[d["output"]].append(e.get("name"))
-    endpoint_state["place"] = {
-        "id": layout.get("id"), "name": layout.get("name"),
-        "canvas": {"width": layout["canvas"].get("width"), "height": layout["canvas"].get("height")},
-        # An output that shows one input directly has no place on the canvas.
-        "outputs": [{"id": o.get("id"), "name": o.get("name"), "crop": o.get("crop"), "angle": o.get("angle") or 0,
-                     "rotation": o.get("rotation") or 0, "pcs": shown_by.get(o.get("id"), [])}
-                    for o in layout.get("outputs") or [] if (o.get("source") or "canvas") == "canvas"],
-        "displays": [{"index": d.get("index"), "output": d.get("output"), "part": d.get("part")} for d in endpoint_state["displays"]],
-    }
-    return endpoint_state["place"]
-
-
 def mosaic_stream_names():
     """Full NDI names ("MACHINE (Mosaic_Output_01)") of the engine's enabled outputs, in order."""
     remote = mosaic_remote_host()
@@ -1509,8 +1481,7 @@ def receiver_panels():
         wrong = "%s (%s)" % (d["stream"].split(" (")[0], html.unescape(st["wrongStream"])) if st.get("wrongStream") else ""
         out.append({"index": i, "port": RECEIVER_PORT, "name": d.get("label") or "Display %d" % i, "screen": d.get("screen", ""),
                     "ndi_source": d["stream"], "playing": d["stream"] if ok else wrong, "reachable": bool(status),
-                    "status": st.get("status", "receiver not running"), "frame": st.get("shownFrameId", 0),
-                    "fps": st.get("fps"), "crop": d.get("crop")})
+                    "status": st.get("status", "receiver not running"), "frame": st.get("shownFrameId", 0)})
     return out, status
 
 
@@ -1694,7 +1665,6 @@ def endpoint_checkin():
     was = endpoint_state["endpoint"]
     endpoint_state["endpoint"] = reply.get("endpoint")
     endpoint_state["displays"] = reply.get("displays") or []
-    endpoint_state["canvas"] = reply.get("layout")
     if reply.get("endpoint") is None:
         if was:
             log.info("No longer an endpoint in the mosaic engine; panels stay as they are")
@@ -2420,7 +2390,6 @@ def status_payload():
         "fullscreen": cfg("fullscreen"),
         "screens": enumerate_displays(),
         "hostname": socket.gethostname(),
-        "version": app_version(),
         "player": cfg("player") or "studio_monitor",
         "endpoint": {"managed": endpoint_managed(), "name": (endpoint_state["endpoint"] or {}).get("name"),
                      "error": endpoint_state["error"], "last_ok": endpoint_state["last_ok"]},
@@ -2471,14 +2440,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-            elif path == "/geist.woff2":  # the page's typeface: a venue's network may have no internet
-                body = (STATIC_DIR / "geist.woff2").read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "font/woff2")
-                self.send_header("Cache-Control", "max-age=86400")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
             elif path == "/api/status":
                 self.send_json(status_payload())
             elif path == "/api/sources":
@@ -2495,8 +2456,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/mosaic":
                 host = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
                 self.send_json(mosaic_status(host))
-            elif path == "/api/mosaic/place":
-                self.send_json(mosaic_place())
             else:
                 self.send_json({"error": "not found"}, 404)
         except RuntimeError as exc:

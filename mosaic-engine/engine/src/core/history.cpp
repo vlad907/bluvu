@@ -176,8 +176,6 @@ std::vector<json> deriveEvents(const json& prev, const json& cur, HistoryState& 
             add("input", name, name + " changed from " + std::to_string(w0) + "x" + std::to_string(h0) + " to " + std::to_string(w) + "x" + std::to_string(h));
         int64_t dropped = in.value("dropped", int64_t{0}) - before.value("dropped", int64_t{0});
         if (dropped > 0) add("input", name, name + ": " + std::to_string(dropped) + " frame" + (dropped == 1 ? "" : "s") + " dropped on the way in");
-        if (in.value("moved", int64_t{0}) > before.value("moved", int64_t{0}))
-            add("input", name, name + " came back at another network address; it was connected again by name");
 
         // Delivering fewer frames than it says it sends: one event when it starts (under 96 %),
         // one when it's over (98.5 % again), with how long and how low. Not while its signal is lost.
