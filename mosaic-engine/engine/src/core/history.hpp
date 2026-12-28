@@ -29,9 +29,6 @@ struct HistoryState {
     std::map<std::string, Slow> slow;      // canvas id -> behind since
     std::map<std::string, Slow> shortInputs;  // input name -> delivering too few frames since
     std::set<std::string> seenFreezes;     // receiver host + when + what: already recorded
-    double since = -1;                     // the first snapshot (the engine started just before)
-    bool startChecked = false;             // the screens were looked over after that
-    std::map<std::string, double> unwatched;  // canvas + output that a screen should show and nothing is connected to, since
     std::set<std::string> flags;           // conditions that are on now (hot GPU, screens apart, busy CPU)
 };
 
@@ -66,16 +63,12 @@ private:
 // The events between two snapshots (`prev` null: the first one). A snapshot is
 //   {t, cpu: {machine, engine},
 //    gpus:      [{index, name, tempC, tempMaxC, tempLimitC, tempTargetC, util, clockMHz, throttledPct, throttle: [why]}],
-//    inputs:    [{name, signal, w, h, fps, dropped, moved, got, sent}],   (moved: times connected again
-//                 because the source came back at another address; got: frames a second really delivered over
+//    inputs:    [{name, signal, w, h, fps, dropped, got, sent}],   (got: frames a second really delivered over
 //                 the last minute; sent: what the source says it sends. Either may be missing.)
 //    canvases:  [{id, name, up, fps, target, gpuMs, restarts, error, syncMs,
 //                 outputs: [{id, name, kind: ndi|display, fps, conn, dropped, open, error}]}],
 //    receivers: [{host, name, online, version, fps, hz, spreadMs, gpuTempC, gpuTempLimitC, gpuTempTargetC, gpuThrottledPct, gpuThrottle: [why], freezesTotal,
-//                 freezes: [{at, cause, detail, ms}],
-//                 shows: [{index, canvas, output, name, wrong, checked, reconnects, playing}]}]}
-//                 (shows: what each screen should show; wrong: the output arriving there instead;
-//                 checked: false from a receiver too old to say. Missing while the PC is stopped.)
+//                 freezes: [{at, cause, detail, ms}]}]}
 // Each event is {kind, where, text} plus what belongs to it.
 std::vector<nlohmann::json> deriveEvents(const nlohmann::json& prev, const nlohmann::json& cur, HistoryState& state);
 

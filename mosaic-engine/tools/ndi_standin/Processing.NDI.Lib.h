@@ -30,7 +30,6 @@ NDIlib_send_instance_t NDIlib_send_create(const NDIlib_send_create_t*); void NDI
 void NDIlib_send_send_video_async_v2(NDIlib_send_instance_t, const NDIlib_video_frame_v2_t*); int NDIlib_send_get_no_connections(NDIlib_send_instance_t, uint32_t);
 NDIlib_recv_instance_t NDIlib_recv_create_v3(const NDIlib_recv_create_v3_t*); void NDIlib_recv_destroy(NDIlib_recv_instance_t);
 NDIlib_frame_type_e NDIlib_recv_capture_v3(NDIlib_recv_instance_t, NDIlib_video_frame_v2_t*, NDIlib_audio_frame_v3_t*, NDIlib_metadata_frame_t*, uint32_t);
-int NDIlib_recv_get_no_connections(NDIlib_recv_instance_t);
 void NDIlib_recv_free_video_v2(NDIlib_recv_instance_t, const NDIlib_video_frame_v2_t*); void NDIlib_recv_free_audio_v3(NDIlib_recv_instance_t, const NDIlib_audio_frame_v3_t*);
 bool NDIlib_recv_send_metadata(NDIlib_recv_instance_t, const NDIlib_metadata_frame_t*); void NDIlib_recv_get_performance(NDIlib_recv_instance_t, NDIlib_recv_performance_t*, NDIlib_recv_performance_t*);
 NDIlib_find_instance_t NDIlib_find_create_v2(const NDIlib_find_create_t*); void NDIlib_find_destroy(NDIlib_find_instance_t); const NDIlib_source_t* NDIlib_find_get_current_sources(NDIlib_find_instance_t, uint32_t*);

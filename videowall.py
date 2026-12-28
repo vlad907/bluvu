@@ -11,7 +11,6 @@ Run with pythonw.exe on Windows so no console window appears.
 """
 
 import glob
-import html
 import json
 import logging
 import logging.handlers
@@ -27,7 +26,6 @@ import tempfile
 import threading
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -841,33 +839,6 @@ def mosaic_status(host):
     }
 
 
-def mosaic_place():
-    """Where this PC's screens are in the mosaic, for the dashboard's picture of it: the canvas and
-    every output's frame on it, which PC shows each, and this PC's own displays."""
-    canvas = endpoint_state.get("canvas")
-    if not endpoint_managed() or not canvas:
-        return {"canvas": None}
-    layout = mosaic_get("/api/layout?canvas=" + urllib.parse.quote(str(canvas), safe=""), timeout=3)
-    if not isinstance(layout, dict) or not layout.get("canvas"):
-        return endpoint_state.get("place") or {"canvas": None}  # the media server is away: as it was
-    mine = endpoint_state["endpoint"].get("id")
-    shown_by = {}
-    for e in layout.get("endpoints") or []:
-        for d in e.get("displays") or []:
-            if d.get("output") and e.get("id") != mine and e.get("name") not in shown_by.setdefault(d["output"], []):
-                shown_by[d["output"]].append(e.get("name"))
-    endpoint_state["place"] = {
-        "id": layout.get("id"), "name": layout.get("name"),
-        "canvas": {"width": layout["canvas"].get("width"), "height": layout["canvas"].get("height")},
-        # An output that shows one input directly has no place on the canvas.
-        "outputs": [{"id": o.get("id"), "name": o.get("name"), "crop": o.get("crop"), "angle": o.get("angle") or 0,
-                     "rotation": o.get("rotation") or 0, "pcs": shown_by.get(o.get("id"), [])}
-                    for o in layout.get("outputs") or [] if (o.get("source") or "canvas") == "canvas"],
-        "displays": [{"index": d.get("index"), "output": d.get("output"), "part": d.get("part")} for d in endpoint_state["displays"]],
-    }
-    return endpoint_state["place"]
-
-
 def mosaic_stream_names():
     """Full NDI names ("MACHINE (Mosaic_Output_01)") of the engine's enabled outputs, in order."""
     remote = mosaic_remote_host()
@@ -1006,27 +977,20 @@ RECEIVER_DIR = MOSAIC_DIR / ("build/Release" if IS_WINDOWS else "build")
 def update_receiver(package):
     """Keeps this PC's Mosaic Receiver the same as the one the engine hands out: downloads it
     when the version differs, swaps it in and lets the receiver restart. True when this PC has
-    a receiver it can run (old or new). Windows may refuse to run a newly built program (it did on
-    three PCs on 2026-12-23, and their screens went black), so the new one is started once, beside
-    the old one, before the old one is touched; and the old one is kept, and put back when the
-    new one doesn't come up (check_new_receiver)."""
+    a receiver it can run (old or new)."""
     have = find_receiver_exe() is not None
     if not package or not package.get("available"):
         return have
     if package.get("version") == cfg("receiver_version") and have:
         return True
-    if have and package.get("version") == cfg("receiver_refused"):
-        return True  # it doesn't run on this PC: stay with the old one until there's another
     if time.time() - receiver_state["update_failed"] < 60:
         return have  # after a failed attempt, wait a minute
     receiver_state["update_failed"] = time.time()  # cleared below when it works
-    trial = RECEIVER_DIR / "new"
-    shutil.rmtree(trial, ignore_errors=True)
-    trial.mkdir(parents=True, exist_ok=True)
+    RECEIVER_DIR.mkdir(parents=True, exist_ok=True)
     downloaded = []
     try:
         for f in package.get("files") or []:
-            tmp = trial / f["name"]
+            tmp = RECEIVER_DIR / (f["name"] + ".download")
             with urllib.request.urlopen(mosaic_url("/api/receiver/files/" + f["name"]), timeout=120) as r, open(tmp, "wb") as out:
                 shutil.copyfileobj(r, out, 1 << 20)
             downloaded.append(tmp)
@@ -1038,23 +1002,15 @@ def update_receiver(package):
         for tmp in downloaded:
             tmp.unlink(missing_ok=True)
         return have
-    refusal = try_receiver(trial)
-    if refusal:
-        refuse_receiver(package["version"], "the new player doesn't start on this PC (%s)%s" % (refusal, "; it keeps the old one" if have else ""))
-        shutil.rmtree(trial, ignore_errors=True)
-        return have
     # The running receiver keeps its files locked (Windows): stop it, swap, and it's started again.
     was_running = receiver_call("GET", "/health") is not None
     if was_running:
         stop_receiver()
         time.sleep(1)
     try:
-        if have:
-            keep_old_receiver([tmp.name for tmp in downloaded])
         for tmp in downloaded:
-            os.replace(tmp, RECEIVER_DIR / tmp.name)
+            os.replace(tmp, tmp.with_suffix(""))
     except OSError as exc:
-        restore_old_receiver()
         endpoint_state["receiver_update"] = "couldn't replace the receiver files: %s" % exc
         log.error("Mosaic Receiver update: %s", endpoint_state["receiver_update"])
         return find_receiver_exe() is not None
@@ -1062,86 +1018,12 @@ def update_receiver(package):
     if exe and not IS_WINDOWS:
         os.chmod(exe, 0o755)
     with config_lock:
-        config["receiver_before"] = config.get("receiver_version") or ""
         config["receiver_version"] = package["version"]
-        config["receiver_refused"] = ""
     save_config()
-    receiver_state["unproven"] = time.time() if have else 0.0
-    shutil.rmtree(trial, ignore_errors=True)
     endpoint_state["receiver_update"] = ""
     receiver_state["update_failed"] = 0.0
     log.info("Mosaic Receiver %s from the mosaic engine (version %s)", "updated" if have else "installed", package["version"][:8])
     return True
-
-
-def try_receiver(folder):
-    """Starts the program in `folder` just to see that Windows lets it run (it prints its usage and
-    ends). "" when it does, else why not."""
-    exe = folder / ("mosaic_receiver.exe" if IS_WINDOWS else "mosaic_receiver")
-    try:
-        if not IS_WINDOWS:
-            os.chmod(exe, 0o755)
-        code = subprocess.run([str(exe), "--help"], cwd=str(folder), stdin=subprocess.DEVNULL, capture_output=True, timeout=30,
-                              creationflags=CREATE_NO_WINDOW if IS_WINDOWS else 0).returncode
-    except subprocess.TimeoutExpired:
-        return "it didn't answer within 30 seconds"
-    except OSError as exc:
-        return str(exc)
-    return "" if code == 0 else "it ended with code %d" % code
-
-
-def refuse_receiver(version, why):
-    with config_lock:
-        config["receiver_refused"] = version
-    save_config()
-    receiver_state["update_failed"] = 0.0
-    endpoint_state["receiver_update"] = why
-    log.error("Mosaic Receiver update: %s", why)
-
-
-def keep_old_receiver(names):
-    old = RECEIVER_DIR / "old"
-    shutil.rmtree(old, ignore_errors=True)
-    old.mkdir(parents=True)
-    for name in names:
-        if (RECEIVER_DIR / name).is_file():
-            shutil.copy2(RECEIVER_DIR / name, old / name)
-
-
-def restore_old_receiver():
-    """Puts the kept receiver back. True when there was one."""
-    old = RECEIVER_DIR / "old"
-    if not old.is_dir():
-        return False
-    try:
-        for f in old.iterdir():
-            shutil.copy2(f, RECEIVER_DIR / f.name)
-    except OSError as exc:
-        log.error("Couldn't put the old Mosaic Receiver back: %s", exc)
-        return False
-    return True
-
-
-def check_new_receiver():
-    """After an update: the new receiver has to answer within 45 s, or the old one comes back."""
-    since = receiver_state.get("unproven") or 0.0
-    if not since or paused_seconds():
-        return
-    if receiver_call("GET", "/health") is not None:
-        receiver_state["unproven"] = 0.0
-        return
-    if time.time() - since < 45:
-        return
-    receiver_state["unproven"] = 0.0
-    stop_receiver()
-    time.sleep(1)
-    if not restore_old_receiver():
-        return
-    refused = cfg("receiver_version")
-    with config_lock:
-        config["receiver_version"] = config.get("receiver_before") or ""
-    refuse_receiver(refused, "the new player didn't come up; the old one is back")
-    receiver_state["last_start"] = 0
 
 
 def find_receiver_exe():
@@ -1363,40 +1245,6 @@ def start_receiver():
     return False
 
 
-def restart_player(reason):
-    """The dashboard's restart button: whichever player this PC uses. With the Mosaic Receiver no
-    Studio Monitor may be opened: they'd cover it, each with the whole picture."""
-    if not receiver_mode():
-        return restart_all(reason)
-    log.warning("Restarting the Mosaic Receiver: %s", reason)
-    if processes_managed():
-        with action_lock:
-            kill_all_instances()  # any left over the receiver's windows
-    stop_receiver()
-    receiver_state["last_start"] = 0  # asked for: no waiting since the last start
-    sync_receiver()
-
-
-def watch_streams():
-    """The receiver connects again by itself when a screen gets another output's stream. When that
-    didn't help it's started again, once (its screens go black for a few seconds): a fresh start is
-    what put it right on 2026-12-24. Not again until every screen has been right for two minutes."""
-    status = receiver_call("GET", "/status")
-    if not status:
-        return
-    displays = status.get("displays") or []
-    if any(d.get("wrongStream") for d in displays):
-        receiver_state["right_since"] = None
-        stuck = [d for d in displays if d.get("gaveUp")]
-        if stuck and not receiver_state.get("restarted_for_stream"):
-            receiver_state["restarted_for_stream"] = True
-            restart_player("%s kept getting another screen's stream" % (stuck[0].get("label") or "a screen"))
-        return
-    receiver_state["right_since"] = receiver_state.get("right_since") or time.time()
-    if time.time() - receiver_state["right_since"] > 120:
-        receiver_state["restarted_for_stream"] = False
-
-
 def stop_receiver():
     proc = receiver_state["proc"]
     receiver_state["proc"] = None
@@ -1504,13 +1352,9 @@ def receiver_panels():
     for i, d in enumerate(cfg("receiver_displays") or [], start=1):
         st = shown.get(d.get("index")) or {}
         ok = st.get("status") in ("ok", "blank")  # blank: a screen switched off from the control panel, showing black as asked
-        # Another output's picture is arriving (the receiver compares the name in the frames):
-        # name it, so nothing takes this screen for right.
-        wrong = "%s (%s)" % (d["stream"].split(" (")[0], html.unescape(st["wrongStream"])) if st.get("wrongStream") else ""
         out.append({"index": i, "port": RECEIVER_PORT, "name": d.get("label") or "Display %d" % i, "screen": d.get("screen", ""),
-                    "ndi_source": d["stream"], "playing": d["stream"] if ok else wrong, "reachable": bool(status),
-                    "status": st.get("status", "receiver not running"), "frame": st.get("shownFrameId", 0),
-                    "fps": st.get("fps"), "crop": d.get("crop")})
+                    "ndi_source": d["stream"], "playing": d["stream"] if ok else "", "reachable": bool(status),
+                    "status": st.get("status", "receiver not running"), "frame": st.get("shownFrameId", 0)})
     return out, status
 
 
@@ -1669,7 +1513,6 @@ def endpoint_checkin():
     body = {"host": socket.gethostname(), "version": "videowall/1", "dashboardPort": int(cfg("dashboard_port")),
             "screens": [dict(d, edid={k: v for k, v in d["edid"].items() if k not in ("hex", "timings")}) if d.get("edid") else d for d in screens],  # the whole EDID is at /api/displays
             "player": cfg("player") or "studio_monitor", "diagnostics": diagnostics_summary(),
-            "keepsOldReceiver": True,  # it can go back to the old player: the engine only hands a new one to such a PC
             "receiverVersion": cfg("receiver_version") or "", "receiverUpdate": endpoint_state.get("receiver_update") or "",
             "appVersion": app_version(), "update": cfg("update_result") or {},
             "canPause": receiver_mode() or processes_managed(), "paused": bool(paused_seconds()) and players_stopped()}
@@ -1694,7 +1537,6 @@ def endpoint_checkin():
     was = endpoint_state["endpoint"]
     endpoint_state["endpoint"] = reply.get("endpoint")
     endpoint_state["displays"] = reply.get("displays") or []
-    endpoint_state["canvas"] = reply.get("layout")
     if reply.get("endpoint") is None:
         if was:
             log.info("No longer an endpoint in the mosaic engine; panels stay as they are")
@@ -1809,8 +1651,6 @@ def watchdog_tick():
         hold_players()
         return
     if receiver_mode():
-        check_new_receiver()
-        watch_streams()
         sync_receiver()  # restarts it if it stopped, and gives it its displays again
         return
     expected = panels()
@@ -2420,7 +2260,6 @@ def status_payload():
         "fullscreen": cfg("fullscreen"),
         "screens": enumerate_displays(),
         "hostname": socket.gethostname(),
-        "version": app_version(),
         "player": cfg("player") or "studio_monitor",
         "endpoint": {"managed": endpoint_managed(), "name": (endpoint_state["endpoint"] or {}).get("name"),
                      "error": endpoint_state["error"], "last_ok": endpoint_state["last_ok"]},
@@ -2471,14 +2310,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
-            elif path == "/geist.woff2":  # the page's typeface: a venue's network may have no internet
-                body = (STATIC_DIR / "geist.woff2").read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "font/woff2")
-                self.send_header("Cache-Control", "max-age=86400")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
             elif path == "/api/status":
                 self.send_json(status_payload())
             elif path == "/api/sources":
@@ -2495,8 +2326,6 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/mosaic":
                 host = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
                 self.send_json(mosaic_status(host))
-            elif path == "/api/mosaic/place":
-                self.send_json(mosaic_place())
             else:
                 self.send_json({"error": "not found"}, 404)
         except RuntimeError as exc:
@@ -2526,8 +2355,6 @@ class Handler(BaseHTTPRequestHandler):
                 with action_lock:
                     results = apply_all()
                 self.send_json({"results": [{"ok": ok, "message": m} for ok, m in results]})
-            elif path == "/api/snap" and receiver_mode():
-                self.send_json({"error": "The Mosaic Receiver places its own windows; choose the screens in the mosaic editor"}, 400)
             elif path == "/api/snap":
                 # Forget saved screens and re-detect from where each window is right now.
                 with config_lock:
@@ -2539,10 +2366,10 @@ class Handler(BaseHTTPRequestHandler):
                     results = apply_all()
                 self.send_json({"results": [{"ok": ok, "message": m} for ok, m in results]})
             elif path == "/api/restart":
-                if not processes_managed() and not receiver_mode():
+                if not processes_managed():
                     self.send_json({"error": "Process management is disabled"}, 400)
                     return
-                run_in_background(restart_player, "requested from dashboard")
+                run_in_background(restart_all, "requested from dashboard")
                 self.send_json({"ok": True})
             elif path == "/api/mosaic/restart":
                 if mosaic_remote_host():

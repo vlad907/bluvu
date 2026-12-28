@@ -24,7 +24,6 @@
 #include "audio/audio_device.hpp"
 #include "core/canvases.hpp"
 #include "io/capture.hpp"
-#include "render/effects.hpp"
 #include "io/video_file.hpp"
 #include "core/downloads.hpp"
 #include "core/engine.hpp"
@@ -255,7 +254,7 @@ bool safeFolderName(const std::string& name) {
 std::string slotContentFrom(const json& j, SlotContent& c) {
     c = {};
     if (j.is_string()) return c.ndiName = j.get<std::string>(), "";
-    if (!j.is_object()) return j.is_null() ? "" : "a slot is an NDI stream name or {ndiName | playlist | video | effect}";
+    if (!j.is_object()) return j.is_null() ? "" : "a slot is an NDI stream name or {ndiName | playlist | video}";
     auto text = [&](const char* key) { return j.contains(key) && j.at(key).is_string() ? j.at(key).get<std::string>() : std::string(); };
     if (!text("ndiName").empty()) c.ndiName = text("ndiName");
     else if (!text("playlist").empty()) {
@@ -264,25 +263,11 @@ std::string slotContentFrom(const json& j, SlotContent& c) {
     } else if (!text("video").empty()) {
         if (!safeMediaName(text("video")) || mediaKind(text("video")) != "video") return "video must be a video file in the media folder";
         c.video = text("video");
-    } else if (j.contains("effect") && !j.at("effect").is_null()) {
-        const json& e = j.at("effect");
-        if (!e.is_string() && !e.is_object()) return "effect is an animated background's id, or {id, colors, speed, brightness, cycle, everyMinutes}";
-        try {
-            from_json(e, c.effect);
-        } catch (const std::exception& ex) {
-            return std::string("effect: ") + ex.what();
-        }
-        if (c.effect.id.empty() && !c.effect.cycle.empty()) c.effect.id = c.effect.cycle.front();
-        if (!c.effect.id.empty() && !effects::find(c.effect.id)) return "there's no animated background called '" + c.effect.id + "' (GET /api/effects lists them)";
     }
     return "";
 }
 
-json slotContentJson(const SlotContent& c) {
-    json j = {{"ndiName", c.ndiName}, {"playlist", c.playlist}, {"video", c.video}};
-    if (!c.effect.id.empty()) j["effect"] = c.effect;  // only then: older control systems know the three above
-    return j;
-}
+json slotContentJson(const SlotContent& c) { return {{"ndiName", c.ndiName}, {"playlist", c.playlist}, {"video", c.video}}; }
 
 bool isVideoName(const std::string& name) { return name.ends_with(".mp4") || name.ends_with(".mov") || name.ends_with(".m4v"); }
 
@@ -294,20 +279,6 @@ const char* mediaType(const std::string& name) {
     if (name.ends_with(".gif")) return "image/gif";
     return "image/jpeg";
 }  // endpoints check in every 5 s
-
-// Base64 to bytes; anything that isn't base64 is skipped (what is left then fails as a picture).
-std::string decodeBase64(const std::string& s) {
-    std::string out;
-    uint32_t bits = 0;
-    int have = 0;
-    for (char c : s) {
-        const int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
-        if (v < 0) continue;
-        bits = (bits << 6) | static_cast<uint32_t>(v);
-        if ((have += 6) >= 8) out.push_back(static_cast<char>((bits >> (have -= 8)) & 0xFF));
-    }
-    return out;
-}
 
 }  // namespace
 
@@ -400,28 +371,6 @@ struct HttpApi::Impl {
         return diff == 0;
     }
 
-    // The celebration playing on every canvas, or the last one (see /api/celebrate).
-    std::mutex celebrationMutex;
-    std::shared_ptr<const Celebration> celebration;
-
-    static json statusOf(const Celebration* c) {
-        const auto now = Clock::now();
-        if (!c || c->over(now)) return {{"active", false}, {"startsInMs", 0}, {"endsInMs", 0}};
-        const double t = c->at(now);
-        return {{"active", true}, {"word", c->request.word}, {"name", c->request.name},
-                {"startsInMs", static_cast<int>(std::max(0.0, -t) * 1000)}, {"endsInMs", static_cast<int>((c->request.seconds - t) * 1000)}};
-    }
-    json celebrationStatus() {
-        std::lock_guard lock(celebrationMutex);
-        return statusOf(celebration.get());
-    }
-
-    // The media server itself may start and stop a celebration without the key: Live Odds runs
-    // there and sees the touchdowns, and shouldn't have to be told the editor's PIN.
-    static bool celebrationFromHere(const httplib::Request& req) {
-        return req.path == "/api/celebrate" && (req.remote_addr == "127.0.0.1" || req.remote_addr == "::1");
-    }
-
     // True if the request may change things.
     bool allowed(const httplib::Request& req) {
         std::lock_guard lock(securityMutex);
@@ -506,10 +455,6 @@ struct HttpApi::Impl {
     // hostKey. Saved (data/paused.json), so restarting the engine doesn't put the player back over
     // the desktop someone is working on. It ends by itself, so a wall is never left dark for good.
     std::map<std::string, double> pausedUntil;
-    // Asked to start again before the PC said its player was closed: it starts again once it has
-    // been. PCs only ask every few seconds, so a stop and start within that used to do nothing
-    // (Pour House, 2026-12-24: a player that needed the restart never got it).
-    std::set<std::string> startOnceStopped;
     double pausedLeft(const std::string& host) {
         std::lock_guard lock(checkinMutex);
         auto it = pausedUntil.find(hostKey(host));
@@ -735,11 +680,6 @@ struct HttpApi::Impl {
                     d["windowsLateMs"] = r.value("windowsLateMs", 0.0);
                     d["heldRefreshes"] = r.value("heldRefreshes", 0);
                     if (r.contains("timed")) d["timed"] = r["timed"];  // absent: a receiver older than this
-                    if (r.contains("wrongStream")) {
-                        d["wrongStream"] = r.value("wrongStream", "");
-                        d["reconnects"] = r.value("reconnects", 0);
-                        d["gaveUp"] = r.value("gaveUp", false);
-                    }
                 }
             d["ok"] = j["online"].get<bool>() && d.value("reachable", false) && d.contains("stream") &&
                       d.value("playing", "") == d.value("stream", "");
@@ -848,7 +788,6 @@ struct HttpApi::Impl {
                     if (in.value("w", 0) == 0 && s.value("width", 0) > 0) in["w"] = s.value("width", 0), in["h"] = s.value("height", 0);
                     in["fps"] = std::max(in.value("fps", 0.0), std::round(s.value("inputFps", 0.0) * 10) / 10);
                     in["dropped"] = in.value("dropped", int64_t{0}) + s.value("framesDropped", int64_t{0});
-                    in["moved"] = std::max(in.value("moved", int64_t{0}), s.value("moved", int64_t{0}));
                     // The count its rate is worked out from: one canvas's own receiver (the first that
                     // isn't idling), since each canvas counts from when it started.
                     if (!in.contains("from") && !e.value("idle", false) && s.contains("framesReceived")) {
@@ -884,18 +823,6 @@ struct HttpApi::Impl {
                     r["freezesTotal"] = rx.value("freezesTotal", 0);
                     r["gapsAbsorbed"] = rx.value("gapsAbsorbed", 0);
                     r["freezes"] = rx.value("freezes", json::array());
-                }
-                // What each screen should show and whether it does (history.cpp: the self-checks).
-                // Not while the PC is stopped for remote support or its screens show their numbers.
-                if (e.player == "mosaic" && pausedLeft(e.host) <= 0 && identifyLeft(e.host) <= 0) {
-                    json view = endpointView(*l, e, {});
-                    json shows = json::array();
-                    for (auto& d : view["displays"]) {
-                        if (!d.contains("ndiName") || d.value("blank", false) || !d.value("enabled", true)) continue;
-                        shows.push_back({{"index", d["index"]}, {"canvas", id}, {"output", d["output"]}, {"name", d.value("label", "")}, {"wrong", d.value("wrongStream", "")},
-                                         {"checked", d.contains("wrongStream")}, {"reconnects", d.value("reconnects", 0)}, {"playing", !d.value("playing", "").empty()}});
-                    }
-                    r["shows"] = shows;
                 }
                 if (online && gpu.is_object() && gpu.contains("tempC") && gpu["tempC"].is_number()) {
                     r["gpuTempC"] = gpu.value("tempC", 0.0);
@@ -1003,39 +930,6 @@ struct HttpApi::Impl {
         return {{"available", ok}, {"version", ok ? std::string(buf) : ""}, {"files", files}};
     }
 
-    // A new receiver goes to one PC at a time (Windows refused a rebuilt one on 2026-12-23 and
-    // twelve screens went black together). The next PC gets it once the one before has run it for
-    // a minute; if it couldn't, nobody else gets it. Until then a PC is told there is none, and
-    // keeps what it has. A PC with no receiver at all gets it straight away.
-    std::mutex rolloutMutex;
-    std::string rolloutVersion, rolloutHost;
-    double rolloutGoodSince = 0;
-    // How long a PC runs the new one before the next gets it (shorter in the tests).
-    const double rolloutProofSeconds = std::getenv("MOSAIC_ROLLOUT_PROOF_S") ? std::atof(std::getenv("MOSAIC_ROLLOUT_PROOF_S")) : 60;
-    json receiverPackageFor(const std::string& host, const json& body) {
-        json package = receiverPackage();
-        const std::string version = package.value("version", ""), has = body.value("receiverVersion", "");
-        if (!package.value("available", false) || has.empty()) return package;
-        std::lock_guard lock(rolloutMutex);
-        const double now = nowSeconds();
-        if (rolloutVersion != version) rolloutVersion = version, rolloutHost.clear(), rolloutGoodSince = 0;
-        if (rolloutHost == host) {
-            const json rx = body.value("receiver", json::object());
-            const bool good = has == version && rx.is_object() && rx.contains("displays") && rx.value("error", "").empty();
-            if (!good) rolloutGoodSince = 0;
-            else if (rolloutGoodSince <= 0) rolloutGoodSince = now;
-            else if (now - rolloutGoodSince >= rolloutProofSeconds) rolloutHost.clear(), rolloutGoodSince = 0;
-        }
-        if (has == version) return package;
-        if (rolloutHost.empty() && body.value("keepsOldReceiver", false)) {
-            rolloutHost = host;
-            rolloutGoodSince = 0;
-            std::cerr << "[receivers] handing the new receiver to " << host << " first\n";
-        }
-        if (rolloutHost == host) return package;
-        return {{"available", false}, {"version", ""}, {"files", json::array()}, {"waitingFor", rolloutHost}};
-    }
-
     // Wraps a handler so malformed JSON and unexpected errors become 400/500 replies.
     template <class F>
     auto guard(F f) {
@@ -1081,7 +975,7 @@ struct HttpApi::Impl {
                 return httplib::Server::HandlerResponse::Handled;
             }
             // Receiving PCs check in without a key; that only reports their status and reads their assignment.
-            if (!changes || req.path.rfind("/api/", 0) != 0 || req.path == "/api/endpoints/checkin" || celebrationFromHere(req) || allowed(req))
+            if (!changes || req.path.rfind("/api/", 0) != 0 || req.path == "/api/endpoints/checkin" || allowed(req))
                 return httplib::Server::HandlerResponse::Unhandled;
             sendError(res, 401, "a PIN or API key is needed to change things (X-Api-Key header)");
             return httplib::Server::HandlerResponse::Handled;
@@ -1728,14 +1622,8 @@ struct HttpApi::Impl {
                         auto it = checkins.find(hostKey(e.host));
                         if (on && (it == checkins.end() || !it->second.value("canPause", false)))
                             return sendError(res, 409, name + (it == checkins.end() ? " hasn't checked in since the engine started, so it can't be stopped from here" : " can't be stopped from here yet: update that PC first"));
-                        const std::string key = hostKey(e.host);
-                        startOnceStopped.erase(key);
-                        auto p = pausedUntil.find(key);
-                        const bool stopping = p != pausedUntil.end() && p->second > nowSeconds() && it != checkins.end() && !it->second.value("paused", false) &&
-                                              nowSeconds() - it->second.value("time", 0.0) < kEndpointOnlineSeconds;
-                        if (on) pausedUntil[key] = nowSeconds() + 60.0 * minutes;
-                        else if (stopping) p->second = std::min(p->second, nowSeconds() + 20), startOnceStopped.insert(key);
-                        else pausedUntil.erase(key);
+                        if (on) pausedUntil[hostKey(e.host)] = nowSeconds() + 60.0 * minutes;
+                        else pausedUntil.erase(hostKey(e.host));
                         savePaused();
                     }
                     history.event("receiver", name, on ? name + " stopped for remote support, for " + std::to_string(static_cast<int>(std::round(minutes))) + " min at most" : name + " started again after remote support", nowSeconds());
@@ -1800,12 +1688,7 @@ struct HttpApi::Impl {
             {
                 std::lock_guard lock(checkinMutex);
                 checkins[hostKey(host)] = body;
-                if (body.value("paused", false) && startOnceStopped.erase(hostKey(host))) {
-                    pausedUntil.erase(hostKey(host));
-                    savePaused();
-                }
             }
-            const json package = receiverPackageFor(hostKey(host), body);
             // The PC belongs to the first canvas whose layout lists it (receiver groups per canvas).
             auto running = store.running();
             for (auto& l : running)
@@ -1814,11 +1697,11 @@ struct HttpApi::Impl {
                         return sendJson(res, {{"endpoint", {{"id", e.id}, {"name", e.name}, {"player", e.player}, {"flashTest", e.flashTest}, {"plainScaling", e.plainScaling}, {"compensate", e.compensate}, {"ndiReceive", e.ndiReceive}, {"bufferMs", l->receiverBufferMs}, {"identify", identifyLeft(e.host) > 0}, {"pausedSeconds", pausedLeft(e.host)}}},
                                               {"layout", l->id},
                                               {"engineHost", machine},
-                                              {"receiverPackage", package},
+                                              {"receiverPackage", receiverPackage()},
                                               {"update", updateForEndpoints()},
                                               {"displays", endpointDisplays(*l, e, eng().discoveredNdiSources())}});
             sendJson(res, {{"endpoint", nullptr}, {"layout", running.front()->id}, {"engineHost", machine}, {"displays", json::array()},
-                           {"receiverPackage", package}, {"update", updateForEndpoints()}});
+                           {"receiverPackage", receiverPackage()}, {"update", updateForEndpoints()}});
         }));
 
         // ---- updates: the media server (git pull + rebuild, update.ps1) and every receiving PC ----
@@ -1948,7 +1831,7 @@ struct HttpApi::Impl {
         }));
         // ---- background: one stream under the whole canvas ----
         s.Get("/api/background", guard([this](const httplib::Request&, httplib::Response& res) { sendJson(res, backgroundControl(*store.active())); }));
-        // {"on": true, "ndiName" | "playlist" | "video" | "effect": ...}: what it plays (optional: without
+        // {"on": true, "ndiName" | "playlist" | "video": ...}: what it plays (optional: without
         // it, only switched on or off, keeping the stream chosen before).
         s.Post("/api/background", guard([this](const httplib::Request& req, httplib::Response& res) {
             json body = parseBody(req);
@@ -1961,87 +1844,6 @@ struct HttpApi::Impl {
             bool ok = store.mutateActive([&](Layout& l) { return setBackground(l, on, c.empty() ? nullptr : &c, error); });
             if (!ok) return sendError(res, 400, error);
             sendJson(res, backgroundControl(*store.active()));
-        }));
-        // ---- celebration: a touchdown across every screen of every canvas ----
-        s.Get("/api/celebrate", guard([this](const httplib::Request&, httplib::Response& res) { sendJson(res, celebrationStatus()); }));
-        // {"word", "name", "color": "#e31837", "logo": base64 PNG or JPEG, "ball", "direction": "left"|"right",
-        //  "seconds", "startInMs", "canvases": ["canvas-1"]}, all optional. One already playing carries
-        //  on (a second press is not a second touchdown). "at" (checks): stands still at that second.
-        s.Post("/api/celebrate", guard([this](const httplib::Request& req, httplib::Response& res) {
-            const json body = parseBody(req);
-            CelebrationRequest q;
-            auto text = [&](const char* key, const std::string& fallback, size_t most) {
-                std::string v = body.value(key, fallback);
-                size_t cut = v.size();
-                for (size_t i = 0, n = 0; i < v.size(); ++i)
-                    if ((static_cast<unsigned char>(v[i]) & 0xC0) != 0x80 && ++n > most) {
-                        cut = i;
-                        break;
-                    }
-                return v.substr(0, cut);
-            };
-            q.word = text("word", "TOUCHDOWN", 16);
-            q.name = text("name", "", 32);
-            if (q.word.empty()) return sendError(res, 400, "word can't be empty");
-            if (std::string c = body.value("color", ""); !c.empty()) {
-                if (c.size() != 7 || c[0] != '#' || c.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) return sendError(res, 400, "color is #rrggbb");
-                for (int k = 0; k < 3; ++k) q.color[k] = std::stoi(c.substr(1 + 2 * k, 2), nullptr, 16) / 255.f;
-            }
-            q.ball = body.value("ball", true);
-            q.toRight = body.value("direction", "right") != "left";
-            q.seconds = std::clamp(body.value("seconds", q.seconds), 4.0, 20.0);
-            q.holdAt = body.value("at", -1.0);
-            if (std::string b64 = body.value("logo", ""); !b64.empty()) {
-                if (b64.size() > 3'000'000) return sendError(res, 413, "the logo is larger than 2 MB");
-                q.logo = decodeBase64(b64);
-            }
-            const int wait = std::clamp(body.value("startInMs", 0), 0, 60000);
-            std::set<std::string> only;
-            if (body.contains("canvases"))
-                for (auto& c : body.at("canvases")) only.insert(c.get<std::string>());
-
-            const auto now = Clock::now();
-            std::lock_guard lock(celebrationMutex);
-            if (celebration && !celebration->over(now) && q.holdAt < 0) {
-                json st = statusOf(celebration.get());
-                st["started"] = false;
-                return sendJson(res, st);
-            }
-            std::string error;
-            // A moment ahead, so that every canvas has most of the pictures and they begin on the same tick.
-            auto next = makeCelebration(q, now, error);
-            if (!next) return sendError(res, 400, "logo: " + error);
-            const auto start = std::max(now + std::chrono::milliseconds(wait), Clock::now() + std::chrono::milliseconds(300));
-            std::const_pointer_cast<Celebration>(next)->start = start;
-            int screens = 0, playing = 0;
-            for (auto& [id, run] : canvases.all()) {
-                if (!run || !run->engine || run->engine->failed() || (!only.empty() && !only.count(id))) continue;
-                run->engine->celebrate(next);
-                ++playing;
-                if (auto l = store.snapshot(id)) screens += static_cast<int>(celebrationScreens(*l).size());
-            }
-            celebration = next;
-            json st = statusOf(next.get());
-            st.update({{"started", true}, {"canvases", playing}, {"screens", screens}});
-            sendJson(res, st);
-        }));
-        s.Delete("/api/celebrate", guard([this](const httplib::Request&, httplib::Response& res) {
-            std::lock_guard lock(celebrationMutex);
-            celebration.reset();
-            for (auto& [id, run] : canvases.all())
-                if (run && run->engine) run->engine->celebrate(nullptr);
-            sendJson(res, statusOf(nullptr));
-        }));
-        // The animated backgrounds, and their code, which the editor draws its previews with (WebGL).
-        s.Get("/api/effects", guard([](const httplib::Request&, httplib::Response& res) {
-            json list = json::array();
-            for (auto& e : effects::all()) {
-                EffectLook own;
-                own.colors.assign(e.colors.begin(), e.colors.end());
-                json look = own;
-                list.push_back({{"id", e.id}, {"name", e.name}, {"about", e.about}, {"colors", look["colors"]}, {"code", e.code}});
-            }
-            sendJson(res, {{"effects", list}, {"prelude", std::string(effects::kGlslPrelude) + effects::kCommon}, {"entry", effects::kGlslEntry}});
         }));
         // ---- playlists: folders of videos inside the media folder ----
         s.Get("/api/playlists", guard([this](const httplib::Request&, httplib::Response& res) {
@@ -2132,7 +1934,6 @@ struct HttpApi::Impl {
                            {"scenes", scenes},
                            {"layouts", layouts},
                            {"background", backgroundControl(*l, &lost)},
-                           {"celebration", celebrationStatus()},
                            {"playlists", playlists(false)},
                            {"ndi", {{"available", eng().ndiAvailable()}, {"streams", eng().discoveredNdiSources()}}}});
         }));

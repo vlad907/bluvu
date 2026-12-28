@@ -8,7 +8,6 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
-#include <iostream>
 #include <mutex>
 #include <thread>
 
@@ -30,12 +29,7 @@ struct Recv {
 
 class NdiInput final : public FrameInput {
 public:
-    explicit NdiInput(const std::string& sourceName) : name_(sourceName), check_(sourceName), recv_(connect()) {
-        if (recv_->instance) thread_ = std::thread([this] { run(); });
-    }
-
-    std::shared_ptr<Recv> connect() const {
-        auto recv = std::make_shared<Recv>();
+    explicit NdiInput(const std::string& sourceName) : name_(sourceName), recv_(std::make_shared<Recv>()) {
         NDIlib_source_t src;
         src.p_ndi_name = name_.c_str();
         NDIlib_recv_create_v3_t desc;
@@ -45,8 +39,8 @@ public:
         desc.bandwidth = NDIlib_recv_bandwidth_highest;
         desc.allow_video_fields = false;
         desc.p_ndi_recv_name = "Mosaic Receiver";
-        recv->instance = NDIlib_recv_create_v3(&desc);
-        return recv;
+        recv_->instance = NDIlib_recv_create_v3(&desc);
+        if (recv_->instance) thread_ = std::thread([this] { run(); });
     }
 
     ~NdiInput() override {
@@ -60,10 +54,8 @@ public:
     std::string status() const override {
         auto last = queue_.lastArrival();
         if (last == Clock::time_point{}) return "waiting for source";
-        if (Clock::now() - last >= std::chrono::seconds(1)) return "no signal";
-        return check_.state().wrong.empty() ? "ok" : "wrong stream";
+        return Clock::now() - last < std::chrono::seconds(1) ? "ok" : "no signal";
     }
-    StreamCheck::State check() const override { return check_.state(); }
 
 private:
     void run() {
@@ -84,9 +76,6 @@ private:
             f.data = v.p_data;
             f.uyvy = uyvy;
             f.arrived = Clock::now();
-            // Another output's picture: connect again. It is still shown meanwhile (a wrong
-            // picture that moves is better than a black screen, and the status says so).
-            bool again = check_.frame(metadataAttribute(v.p_metadata, "output"), f.arrived);
             auto recv = recv_;
             f.hold = std::shared_ptr<void>(new NDIlib_video_frame_v2_t(v), [recv](void* p) {
                 auto* frame = static_cast<NDIlib_video_frame_v2_t*>(p);
@@ -94,16 +83,10 @@ private:
                 delete frame;
             });
             queue_.push(std::move(f));
-            if (again) {
-                std::cerr << "[receiver] " << name_ << ": " << check_.state().wrong << " is arriving instead; connecting again\n";
-                // The old connection ends when the last of its frames still on screen is freed.
-                if (auto next = connect(); next->instance) recv_ = next;
-            }
         }
     }
 
     std::string name_;
-    StreamCheck check_;
     std::shared_ptr<Recv> recv_;
     StreamQueue queue_;
     std::atomic<bool> stop_{false};

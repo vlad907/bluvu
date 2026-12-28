@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { dialog, toast } from "./Dialogs";
-import { Icon } from "./Icons";
-import { EffectPicker } from "./Effects";
 import { api, type ControlInfo, type Playlist, type SlotContent, type Wall } from "./api";
 
 // The control summary (what control systems read), refreshed every few seconds.
@@ -18,7 +16,7 @@ export function useControl(): [ControlInfo | null, () => void] {
   return [info, load];
 }
 
-const valueOf = (c: SlotContent) => (c.ndiName ? `ndi:${c.ndiName}` : c.playlist ? `playlist:${c.playlist}` : c.video ? `video:${c.video}` : c.effect ? `effect:${c.effect.id}` : "");
+const valueOf = (c: SlotContent) => (c.ndiName ? `ndi:${c.ndiName}` : c.playlist ? `playlist:${c.playlist}` : c.video ? `video:${c.video}` : "");
 const contentOf = (v: string): SlotContent =>
   v.startsWith("ndi:") ? { ndiName: v.slice(4) } : v.startsWith("playlist:") ? { playlist: v.slice(9) } : v.startsWith("video:") ? { video: v.slice(6) } : {};
 
@@ -29,7 +27,7 @@ export function ContentSelect({ value, info, empty, onChange }: { value: SlotCon
   return (
     <select value={v} onChange={(e) => onChange(contentOf(e.target.value))}>
       <option value="">{empty}</option>
-      {v && !known && <option value={v}>{value.ndiName ? `${value.ndiName} (not on the network)` : value.playlist ? `Playlist: ${value.playlist} (missing)` : value.effect ? "Animated background" : `Video: ${value.video}`}</option>}
+      {v && !known && <option value={v}>{value.ndiName ? `${value.ndiName} (not on the network)` : value.playlist ? `Playlist: ${value.playlist} (missing)` : `Video: ${value.video}`}</option>}
       <optgroup label="NDI streams">
         {info.ndi.streams.map((n) => (
           <option key={n} value={`ndi:${n}`}>
@@ -50,30 +48,6 @@ export function ContentSelect({ value, info, empty, onChange }: { value: SlotCon
   );
 }
 
-// A little picture of an arrangement (the engine's: groupArrangements in core/layout.cpp).
-function ArrangementPicture({ id, wall }: { id: string; wall: Wall }) {
-  const W = 40;
-  const H = 22;
-  const grid = (cols: number, rows: number) => Array.from({ length: cols * rows }, (_, i) => [((i % cols) * W) / cols, (Math.floor(i / cols) * H) / rows, W / cols, H / rows]);
-  const cells =
-    id === "two"
-      ? grid(2, 1)
-      : id === "quad"
-        ? grid(2, 2)
-        : id === "five"
-          ? [[10, 0, 20, H], [0, 0, 10, H / 2], [30, 0, 10, H / 2], [0, H / 2, 10, H / 2], [30, H / 2, 10, H / 2]]
-          : id === "panels"
-            ? grid(Math.min(8, wall.cols), Math.min(5, wall.rows))
-            : grid(1, 1);
-  return (
-    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className={id} aria-hidden>
-      {cells.map(([x, y, w, h], i) => (
-        <rect key={i} x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={1.5} />
-      ))}
-    </svg>
-  );
-}
-
 // How a group's area is divided, and the stream in each part. The same calls a control system
 // makes (docs/CONTROL_API.md, "Arrangements").
 export function GroupArrangement({ wall, fade, onChanged, onError }: { wall: Wall; fade: number; onChanged: () => void; onError: (e: unknown) => void }) {
@@ -84,31 +58,26 @@ export function GroupArrangement({ wall, fade, onChanged, onError }: { wall: Wal
   return (
     <div className="group">
       <h3>Arrangement</h3>
-      <label className="toggle" title="Off: the group shows what lies under it on the canvas (the rest of the mosaic, the background). On: its own streams come back.">
+      <label className="toggle wide-note" title="Off: the group shows what lies under it on the canvas (the rest of the mosaic, the background). On: its own streams come back.">
         <input type="checkbox" checked={g.on} disabled={!g.on && !g.canRestore} onChange={(e) => run(api.setGroupContentOn(wall.id, e.target.checked, fade))} />
-        Shows its own content
+        {g.on ? "Shows its own content" : g.canRestore ? "Off: follows what's under it (tick to bring its content back)" : "Nothing of its own yet: pick an arrangement"}
       </label>
-      {!g.on && <small className="muted">{g.canRestore ? "Off: it shows what's under it on the canvas. Switch it on to bring its content back." : "Nothing of its own yet: pick an arrangement."}</small>}
-      {g.on && !g.arrangement && <small className="muted">Placed by hand. Pick one to divide the group evenly.</small>}
-      <div className="arrangements">
-        {g.arrangements.map((a) => (
-          <button
-            key={a.id}
-            className={a.id === g.arrangement ? "on" : ""}
-            aria-pressed={a.id === g.arrangement}
-            aria-label={a.name}
-            title={a.name}
-            onClick={() => a.id !== g.arrangement && run(api.arrangeGroup(wall.id, a.id, fade))}
-          >
-            <ArrangementPicture id={a.id} wall={wall} />
-          </button>
-        ))}
-      </div>
+      <label className="field wide">
+        <span>Divide the group as</span>
+        <select value={g.arrangement} onChange={(e) => e.target.value && run(api.arrangeGroup(wall.id, e.target.value, fade))}>
+          {!g.arrangement && <option value="">{g.on ? "Placed by hand (Edit sources)" : "Pick one…"}</option>}
+          {g.arrangements.map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.name}
+            </option>
+          ))}
+        </select>
+      </label>
       {g.slots.map((s) => (
         <label key={s.slot} className="field wide">
           <span>
-            {s.slot} {s.name}
-            {s.signal === "lost" && <small className="warn"> no signal</small>}
+            {s.slot}. {s.name}
+            {s.signal === "lost" ? " · no signal" : ""}
           </span>
           <ContentSelect value={s} info={info} empty="Nothing" onChange={(c) => run(api.setGroupSlot(wall.id, s.slot, c, fade))} />
         </label>
@@ -152,7 +121,7 @@ export function BackgroundSettings({ onChanged, onError }: { onChanged: () => vo
       <div className="list-head">
         <h3>Background</h3>
       </div>
-      <small className="muted">One stream, playlist or animation under the whole canvas. Groups that are switched off, and gaps between groups, show it.</small>
+      <small className="muted">One stream or playlist under the whole canvas. Groups that are switched off, and gaps between groups, show it.</small>
       <label className="toggle">
         <input type="checkbox" checked={bg.on} disabled={!bg.chosen} onChange={(e) => run(api.setBackground({ on: e.target.checked, transitionMs: 500 }))} />
         Background on
@@ -161,7 +130,6 @@ export function BackgroundSettings({ onChanged, onError }: { onChanged: () => vo
         <span>Plays</span>
         <ContentSelect value={bg} info={info} empty="Pick a stream or playlist…" onChange={(c) => (c.ndiName || c.playlist || c.video) && run(api.setBackground({ ...c, on: true, transitionMs: 500 }))} />
       </label>
-      <EffectPicker value={bg.effect} onChange={(effect) => run(api.setBackground({ effect, on: true, transitionMs: bg.effect ? 0 : 1000 }))} />
 
       <div className="list-head">
         <h3>Playlists</h3>
@@ -171,7 +139,7 @@ export function BackgroundSettings({ onChanged, onError }: { onChanged: () => vo
             if (name) run(api.createPlaylist(name).then(() => toast(`Playlist "${name}" made`)));
           }}
         >
-          <Icon name="plus" size={13} /> Playlist
+          + Playlist
         </button>
       </div>
       <input ref={picker} type="file" accept=".mp4,.mov,.m4v,video/*" multiple hidden onChange={(e) => (upload(e.target.files), (e.target.value = ""))} />
@@ -183,16 +151,15 @@ export function BackgroundSettings({ onChanged, onError }: { onChanged: () => vo
             <small>{(p.files ?? []).map((f) => f.name).join(", ") || "no videos yet"}</small>
           </div>
           <button title="Add videos (.mp4 .mov .m4v)" disabled={!!busy} onClick={() => ((target.current = p.id), picker.current?.click())}>
-            <Icon name="plus" size={13} /> Videos
+            + Videos
           </button>
           <button
-            className="icon-btn"
             title="Delete the playlist and its videos"
             onClick={async () =>
               (await dialog.confirm(`Delete playlist "${p.name}"?`, { message: `Its ${p.videos} video(s) are deleted from the media server.`, okLabel: "Delete", danger: true })) && run(api.deletePlaylist(p.id))
             }
           >
-            <Icon name="trash" size={14} />
+            ✕
           </button>
         </div>
       ))}

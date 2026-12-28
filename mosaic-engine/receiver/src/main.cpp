@@ -8,7 +8,6 @@
 
 #include <csignal>
 #include <fstream>
-#include <future>
 #include <iostream>
 #include <thread>
 
@@ -18,7 +17,6 @@
 #endif
 
 #include "receiver.hpp"
-#include "stream_check.hpp"
 #include "identify_input.hpp"
 #include "synthetic_input.hpp"
 
@@ -236,46 +234,6 @@ int selfTest(double seconds) {
         check(s4.value("compensationChanges", 99) <= 2, "the hold-back was set once and stayed (" + std::to_string(s4.value("compensationChanges", 99)) + " changes)");
         check(s4.value("screenSpreadNowMs", 99.0) < 8, "all displays show each frame together on the slow GPU");
         check(freezes4 == 0, "no freezes on the slow GPU once the hold-back is set (" + std::to_string(freezes4) + ")");
-    }
-    // The stream asked for, or a neighbour's (the media server started again and the streams came
-    // back at other ports)? Found from the name in the frames, and connected again.
-    {
-        auto run = [](const json& synth, int ms) {
-            json cfg = {{"displays", json::array({{{"index", 1}, {"stream", "synthetic"}, {"synthetic", synth}, {"window", {{"x", 0}, {"y", 0}, {"w", 1920}, {"h", 1080}}}}})}};
-            ReceiverConfig c;
-            from_json(cfg, c);
-            Receiver r([](std::string&) { return createHeadlessPresenter(60.0); });
-            r.setConfig(c);
-            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-            return r.status()["displays"][0];
-        };
-        json base = {{"width", 64}, {"height", 36}, {"as", "PC (Out_07)"}, {"sends", "Out_11"}};
-        auto with = [&](int wrong) { json j = base; j["wrongConnects"] = wrong; return j; };
-        auto right = std::async(std::launch::async, run, with(0), 1500);
-        auto once = std::async(std::launch::async, run, with(1), 1500);
-        auto always = std::async(std::launch::async, run, with(99), 8000);
-        json d = right.get();
-        check(d.value("wrongStream", "?") == "" && d.value("reconnects", -1) == 0, "the right stream: nothing to do");
-        d = once.get();
-        check(d.value("wrongStream", "?") == "" && d.value("reconnects", -1) == 1 && d.value("status", "") != "wrong stream", "a neighbour's stream: connected again, now the right one");
-        d = always.get();
-        check(d.value("status", "") == "wrong stream" && d.value("wrongStream", "") == "Out_11" && d.value("reconnects", -1) == 2 && d.value("gaveUp", false),
-              "still wrong after two new connections: says so, and leaves it");
-        check(d.value("framesShown", 0) > 100, "and goes on showing what arrives");
-
-        using namespace std::chrono;
-        StreamCheck old("PC (Out_07)");
-        StreamCheck::Time t{hours(1)};
-        bool asked = false;
-        for (int i = 0; i < 100; ++i) asked |= old.frame("", t += milliseconds(33));
-        check(!asked && old.state().wrong.empty(), "frames without a name (an older engine) are never called wrong");
-        StreamCheck again("PC (Out_07)");
-        auto feed = [&](const char* name, int seconds) { for (int i = 0; i < seconds * 30; ++i) again.frame(name, t += milliseconds(33)); return again.state().reconnects; };
-        check(feed("Out_11", 60) == 2, "two new connections and no more, however long it stays wrong");
-        t += std::chrono::seconds(20);
-        check(feed("Out_11", 60) == 4, "the media server away and back: it tries again");
-        check(metadataAttribute("<mosaic frame_id=\"7\" output=\"A &amp; B\"/>", "output") == escapeAttribute("A & B") && metadataAttribute("<mosaic frame_id=\"7\"/>", "output").empty(),
-              "an output's name read from the metadata");
     }
     // One stream across a 2 x 2 of screens: each display shows its quarter of the same picture
     // (red, green / blue, white), and all four show the same frame.

@@ -14,7 +14,6 @@ Runs the engine on a frozen test pattern and checks real pixels:
   - image sources, the signal-loss fallback image, and layout history / restore
   - a video file: plays, pauses, restarts and loops (skipped where Media Foundation is missing)
   - endpoints: check-in, assignment and status of a receiving PC
-  - a celebration: sweeps over every output, lands its word, and leaves the picture as it was
   - every rendered frame reached every output (no partial frames)
   - an NDI stream that can't start at first keeps trying, and comes up by itself
 
@@ -139,7 +138,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Downloads from a YouTube link are done by yt-dlp; here a stand-in that prints what it prints
     # and writes a file where it would (tools/fake_ytdlp.py), so nothing is fetched from anywhere.
     quote = (lambda s: f'"{s}"') if os.name == "nt" else (lambda s: "'" + s + "'")
-    fake_env = dict(os.environ, MOSAIC_ROLLOUT_PROOF_S="1", MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
+    fake_env = dict(os.environ, MOSAIC_YTDLP=f"{quote(sys.executable)} {quote(os.path.join(here, 'fake_ytdlp.py'))}", FAKE_CLIP=os.path.join(here, "test-clip.mp4"))
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci",
                              "--port", str(args.port), "--ui", os.path.join(root, "ui", "dist")], stderr=log, stdout=log, env=fake_env)
     try:
@@ -298,63 +297,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check(seen, f"mid-crossfade is a mix {mid}")
         check(wait_for(lambda: close(pixel(frame("out-1"), *spot), (0, 0, 255), 12), timeout=15), "crossfade ends on the new scene")
         call("POST", "/api/scenes/pattern-only/recall")
-
-        print("celebration across every screen:", flush=True)
-        pause(1.0)
-        # "at" holds it still. 0.3 s in it is night on every screen; at 0.7 s the lights are on in the first half.
-        # It is one picture over all four (out-1 and out-2 above, out-3 and out-4 below).
-        far = (1800, 1000)
-        before_far = pixel(frame("out-4"), *far)
-        def light(oid):
-            """How bright the output is on average, 0 to 255 (out-1 has a colour correction from before, so not that one)."""
-            img = frame(oid)
-            return sum(sum(pixel(img, x, y)) for x in range(60, 1900, 80) for y in range(40, 1060, 60)) / (23 * 17 * 3)
-        st = call("POST", "/api/celebrate", {"name": "TEAM", "color": "#00c000", "ball": False, "at": 0.3})
-        check(st.get("started") and st.get("screens") == 4, f"it starts on the canvas's four screens ({st})")
-        pause(1.0)
-        check(light("out-3") < 4 and light("out-4") < 4, f"night falls ({light('out-3'):.0f}, {light('out-4'):.0f})")
-        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 0.7})
-        pause(1.0)
-        from_left = light("out-2")
-        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "direction": "left", "at": 0.7})
-        pause(1.0)
-        from_right = light("out-2")
-        check(from_right > from_left + 10, f"the lights strike from the left, or from the right (top right screen: {from_left:.0f}, {from_right:.0f})")
-        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 1.8})
-        pause(1.0)
-        big = light("out-4")
-        check(big > 60, f"the giant letters go by ({big:.0f})")
-        call("POST", "/api/celebrate", {"color": "#00c000", "ball": False, "at": 4.4})
-        pause(1.0)
-        def bright(img, y):
-            return sum(min(pixel(img, x, y)) > 150 for x in range(100, 1720, 5))
-        img = frame("out-4")
-        above, below = bright(frame("out-2"), 980), bright(img, 250)
-        check(above > 40 and below > 40, f"one word stands across the screens ({above} and {below} of 324 points are bright, above and below the seam)")
-        r_, g_, b_ = (sum(pixel(img, x, 1000)[k] for x in range(100, 1900, 50)) for k in range(3))
-        check(g_ > 1.5 * r_ and g_ > 1.5 * b_, f"in smoke of the team's colour ({r_ // 36}, {g_ // 36}, {b_ // 36})")
-        call("POST", "/api/celebrate", {"word": "BIG WIN", "at": 4.4})
-        pause(1.0)
-        white = bright(frame("out-4"), 250)
-        check(white > 40, f"so does a word of the venue's own ({white})")
-        check(call("DELETE", "/api/celebrate") == {"active": False, "startsInMs": 0, "endsInMs": 0}, "it can be stopped")
-        pause(1.0)
-        check(close(pixel(frame("out-1"), *spot), base, 12) and close(pixel(frame("out-4"), *far), before_far, 12), "and the picture is as before")
-        call("PUT", "/api/security", {"editorPin": "4321"})
-        st = call("POST", "/api/celebrate", {"seconds": 4})
-        check(st.get("started") is True, "this PC may start one without the PIN")
-        try:
-            call("POST", "/api/walls/none/clear")
-            check(False, "other changes still need it")
-        except urllib.error.HTTPError as err:
-            check(err.code == 401, f"other changes still need it ({err.code})")
-        urllib.request.urlopen(urllib.request.Request(BASE + "/api/security", method="PUT", data=b'{"editorPin": ""}',
-                                                      headers={"Content-Type": "application/json", "X-Api-Key": "4321"}), timeout=10).read()
-        check(call("POST", "/api/celebrate", {"seconds": 4}).get("started") is False, "a second press while it plays changes nothing")
-        check(call("GET", "/api/control")["celebration"]["active"] is True, "control panels see that it plays")
-        check(wait_for(lambda: not call("GET", "/api/celebrate")["active"], timeout=8), "and it ends by itself")
-        pause(1.0)
-        check(close(pixel(frame("out-1"), *spot), base, 12), "leaving the picture as before")
 
         print("wall tool (bezel gaps):", flush=True)
         lay = call("PUT", "/api/wall", {"cols": 2, "rows": 1, "outputWidth": 1920, "outputHeight": 1080, "gapX": 100, "fitCanvas": True})
@@ -662,63 +604,6 @@ with tempfile.TemporaryDirectory() as tmp:
             check(wait_for(lambda: close(left(), (255, 0, 0), 40) or close(left(), (0, 0, 255), 40), timeout=20, every=0.1), f"a playlist plays in a slot {left()}")
         else:
             print("  skip playlist playback: this machine can't decode the test clip", flush=True)
-
-        print("animated backgrounds:", flush=True)
-        fx = json.loads(get("/api/effects")[1])
-        ids = [e["id"] for e in fx["effects"]]
-        check(len(ids) == len(set(ids)) >= 10 and all(e["code"] and len(e["colors"]) == 3 for e in fx["effects"]), f"they are listed with their code and colours ({len(ids)})")
-        check(refused("/api/background", {"effect": "no-such-effect"}), "one that doesn't exist is refused")
-        call("POST", "/api/walls/ultra/clear")
-        shown = lambda: next((x for x in json.loads(get("/api/sources")[1])["sources"] if x["id"] == "background"), {}).get("status") or {}
-        # Only the background on this canvas, so it is what every output shows.
-        others = [x["id"] for x in json.loads(get("/api/layout")[1])["sources"] if x["id"] != "background" and x["enabled"]]
-        for x in others:
-            call("PATCH", f"/api/sources/{x}", {"enabled": False})
-        spread = lambda img: (lambda v: max(v) - min(v))([sum(pixel(img, x, y)) for x in range(20, img[0] - 20, 97) for y in range(20, img[1] - 20, 83)])
-        slow = []
-        for e in ids:
-            t0 = time.time()
-            bg = call("POST", "/api/background", {"effect": e})
-            ready = wait_for(lambda: shown().get("effect") == e and shown().get("status") == "ok", timeout=60, every=0.1)
-            slow.append((round(time.time() - t0, 1), e))
-            seen = wait_for(lambda: spread(frame("out-3")) > 40, timeout=20)  # the pour starts with an empty glass
-            check(bg["effect"]["id"] == e and ready and seen, f"{e} compiles and draws a picture ({shown().get('status')}, {shown().get('width')}x{shown().get('height')})")
-            try:  # to look at afterwards (kept with the run); a slow software renderer may not answer in time
-                jpg = get("/api/outputs/out-3/snapshot.jpg")[1]
-                with open(os.path.join(args.out, f"effect-{e}.jpg"), "wb") as f:
-                    f.write(jpg)
-            except Exception as ex:
-                print(f"  (no snapshot of {e}: {ex})", flush=True)
-        print(f"  slowest to get ready: {sorted(slow)[-3:]}", flush=True)
-        a = frame("out-3")[2]
-        check(wait_for(lambda: frame("out-3")[2] != a, timeout=10), "it moves")
-        red = call("POST", "/api/background", {"effect": {"id": "dots", "colors": ["#ff0000", "#ff0000", "#ff0000"]}})
-        check(red["effect"]["colors"] == ["#ff0000"] * 3, "colours are kept as given")
-        def only_red():
-            img = frame("out-3")
-            pts = [pixel(img, x, y) for x in range(20, img[0] - 20, 41) for y in range(20, img[1] - 20, 37)]
-            return max(p[0] for p in pts) > 120 and max(max(p[1], p[2]) for p in pts) < 24
-        check(wait_for(only_red, timeout=20), "and drawn in them")
-        dark = lambda: (lambda img: max(max(pixel(img, x, y)) for x in range(20, img[0] - 20, 41) for y in range(20, img[1] - 20, 37)) < 24)(frame("out-3"))
-        call("POST", "/api/celebrate", {"ball": False, "at": 0.3})
-        check(wait_for(dark, timeout=20), "a celebration covers one")
-        call("DELETE", "/api/celebrate")
-        check(wait_for(only_red, timeout=20), "and it is back afterwards")
-        bg = call("POST", "/api/background", {"effect": {"cycle": ["silk", "liquid", "no-such-effect"], "everyMinutes": 0.2}})
-        check(bg["effect"]["id"] == "silk" and bg["effect"]["cycle"] == ["silk", "liquid"], f"several take turns, ones this version doesn't have left out ({bg['effect']})")
-        seen, t0 = [], time.time()
-        def turn():
-            now_on = shown().get("effect")
-            if now_on in ("silk", "liquid") and (not seen or seen[-1] != now_on):
-                seen.append(now_on)
-            return len(seen) >= 3
-        wait_for(turn, timeout=60)
-        check(seen[:3] in (["silk", "liquid", "silk"], ["liquid", "silk", "liquid"]), f"and one follows the other ({seen}, {time.time() - t0:.0f} s, {shown()})")
-        call("POST", "/api/background", {"on": False})
-        check(wait_for(lambda: "hidden" in shown().get("status", ""), timeout=10), "switched off, it isn't drawn")
-        for x in others:
-            call("PATCH", f"/api/sources/{x}", {"enabled": True})
-
         call("DELETE", "/api/sources/background")
         call("DELETE", "/api/walls/ultra?outputs=delete")
         call("DELETE", "/api/playlists/Loop/a.mp4")
@@ -842,40 +727,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check(r["endpoint"]["player"] == "mosaic", "the check-in tells the PC to use the Mosaic Receiver")
         e = next(x for x in json.loads(get("/api/endpoints")[1])["endpoints"] if x["id"] == "wall-pc")
         check(e["receiver"]["spreadMax10s"] == 0 and e["displays"][0]["shownFrameId"] == 1234, "the receiver's sync status reaches the editor")
-        own = e["displays"][0]["stream"]
-        report = lambda wrong, playing: call("POST", "/api/endpoints/checkin", {"host": "wall-pc", "screens": [], "panels": [{"index": 1, "reachable": True, "playing": playing}],
-                                             "receiver": {"displays": [{"index": 1, "shownFrameId": 1, "wrongStream": wrong, "reconnects": 0}]}})
-        shown = lambda: next(x for x in json.loads(get("/api/endpoints")[1])["endpoints"] if x["id"] == "wall-pc")["displays"][0]
-        report("Another_Output", "PC (Another_Output)")
-        d = shown()
-        check(d["ok"] is False and d["wrongStream"] == "Another_Output", "a screen getting another output's stream isn't reported as playing")
-        said = lambda: any("instead of its own stream" in x.get("text", "") for x in json.loads(get("/api/system/history?tail=400")[1])["lines"])
-        check(wait_for(lambda: report("Another_Output", "PC (Another_Output)") and said(), timeout=20, every=1), "and the history says which screen, and what it shows")
-        report("", own)
-        check(shown()["ok"] is True, "back on its own stream, it reads as playing")
-
-        print("a new receiver goes to one PC at a time:", flush=True)
-        newest = json.loads(get("/api/receiver/package")[1])["version"]
-
-        def gets(host, has, **more):
-            r = call("POST", "/api/endpoints/checkin", dict({"host": host, "screens": [], "panels": [], "receiverVersion": has, "receiver": {"displays": []}}, **more))
-            return r["receiverPackage"]["available"]
-
-        if newest:
-            check(gets("no-player", "") is True, "a PC with none gets it straight away")
-            check(gets("old-dashboard", "old") is False, "a PC that couldn't go back to its old one isn't given a new one")
-            check(gets("pc-a", "old", keepsOldReceiver=True) is True, "the first PC gets it")
-            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "the second waits")
-            gets("pc-a", "old", keepsOldReceiver=True, receiverUpdate="the new player doesn't start on this PC")
-            time.sleep(1.2)
-            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "still, when the first couldn't run it")
-            gets("pc-a", newest, keepsOldReceiver=True)
-            check(gets("pc-b", "old", keepsOldReceiver=True) is False, "and until the first has run it a while")
-            time.sleep(1.2)
-            gets("pc-a", newest, keepsOldReceiver=True)
-            check(gets("pc-b", "old", keepsOldReceiver=True) is True, "then it's the second one's turn")
-        else:
-            print("  (no receiver built beside the engine: skipped)")
 
         print("switching one screen of a PC off (black), the PC stays on:", flush=True)
         e = call("POST", "/api/endpoints/wall-pc/displays/2/blank", {"on": True})
@@ -976,10 +827,6 @@ with tempfile.TemporaryDirectory() as tmp:
         check(ep["pausedSecondsLeft"] <= 4 * 3600, "never for more than 4 hours")
         ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": False})
         check(ep["pausedSecondsLeft"] == 0 and checkin()["endpoint"]["pausedSeconds"] == 0, "and started again when asked")
-        call("POST", "/api/endpoints/quad-pc/pause", {"on": True})
-        ep = call("POST", "/api/endpoints/quad-pc/pause", {"on": False})
-        check(0 < ep["pausedSecondsLeft"] <= 20 and checkin()["endpoint"]["pausedSeconds"] > 0, "started again before the PC heard of the stop: it is stopped first all the same")
-        check(checkin(True)["endpoint"]["pausedSeconds"] == 0, "and starts again as soon as it says its player is closed")
         check(pause_code("/api/endpoints/nobody/pause", {"on": True}) == 404, "a PC that isn't set up can't be stopped")
         call("PUT", "/api/endpoints/quad-pc", {"player": "studio_monitor"})
         r = call("POST", "/api/endpoints/checkin", {"host": "quad-pc", "screens": [], "panels": []})
@@ -1167,11 +1014,6 @@ pp = subprocess.run([args.engine, "--pacer-self-test"], capture_output=True, tex
 print("".join("  " + line + "\n" for line in pp.stdout.splitlines()), end="", flush=True)
 check(pp.returncode == 0 and "all passed" in pp.stdout, "frames arriving unevenly are shown evenly, at the canvas's rate, a multiple and a fraction of it; a stream that stops, a canvas that stands still")
 
-print("an input is connected again by name when it may be on another stream:", flush=True)
-ww = subprocess.run([args.engine, "--source-watch-self-test"], capture_output=True, text=True, timeout=60)
-print("".join("  " + line + "\n" for line in ww.stdout.splitlines()), end="", flush=True)
-check(ww.returncode == 0 and "all passed" in ww.stdout, "when its signal drops, when discovery lists it at another address, when it goes silent; and a source that is fine is left alone")
-
 print("graphics cards slowed down by heat are noticed:", flush=True)
 tt = subprocess.run([args.engine, "--heat-self-test"], capture_output=True, text=True, timeout=60)
 print("".join("  " + line + "\n" for line in tt.stdout.splitlines()), end="", flush=True)
@@ -1191,7 +1033,7 @@ with tempfile.TemporaryDirectory() as tmp:
     json.dump(layout, open(f"{tmp}/layouts/ci.json", "w"))
     log = open(os.path.join(args.out, "engine-retry.log"), "w")
     proc = subprocess.Popen([args.engine, "--data", f"{tmp}/data", "--layouts", f"{tmp}/layouts", "--layout", "ci", "--port", str(args.port)],
-                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_ROLLOUT_PROOF_S="1", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
+                            stderr=log, stdout=log, env=dict(os.environ, MOSAIC_TEST_NDI_SENDER_FAILS="6", MOSAIC_STALL_SECONDS="4", MOSAIC_TEST_NDI_UNEVEN_FPS=str(layout["frameRate"])))
     try:
         for _ in range(60):
             try:
