@@ -380,7 +380,7 @@ export function SourcesPanel({
             </div>
             <div className="list-text">
               <div>
-                {s.name} <small>{s.type === "ndi" ? "NDI" : s.type === "solid" ? "colour" : s.type === "image" ? "image" : s.type === "video" ? "video" : s.type === "capture" ? "capture" : "pattern"}</small>
+                {s.name} <small>{s.type === "ndi" ? "NDI" : s.type === "solid" ? "colour" : s.type === "image" ? "image" : s.type === "video" ? "video" : s.type === "capture" ? "capture" : s.type === "effect" ? "animation" : "pattern"}</small>
                 {i === 0 && n > 1 && <span className="layer-badge">top</span>}
               </div>
               <small>

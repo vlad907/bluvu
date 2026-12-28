@@ -27,6 +27,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
+#include <future>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -36,6 +37,7 @@
 #include <vector>
 
 #include "render/renderer.hpp"
+#include "render/effects.hpp"
 #include "render/shaders.hpp"
 
 using Microsoft::WRL::ComPtr;
@@ -771,6 +773,34 @@ public:
     }
 
     void drawTestPattern(const Uniforms& u) override { draw(psPattern_.Get(), nullptr, u); }
+    int effectState(const std::string& id, std::string& error) override {
+        EffectShader& e = effects_[id];
+        if (e.ps) return 1;
+        if (!e.error.empty()) return error = e.error, -1;
+        if (!e.pending.valid()) {
+            const effects::Effect* fx = effects::find(id);
+            if (!fx) return error = e.error = "there's no animated background called '" + id + "'", -1;
+            // Creating shaders is free-threaded in Direct3D 11 (the device, not the context).
+            e.pending = std::async(std::launch::async, [device = device_, code = std::string(fx->code)] {
+                std::string src = std::string(effects::kUniforms) + effects::kCommon + code + effects::kHlslEntry;
+                auto blob = compile(src, "ps_effect", "ps_5_0");
+                ComPtr<ID3D11PixelShader> ps;
+                check(device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &ps), "CreatePixelShader");
+                return ps;
+            });
+        }
+        if (e.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
+        try {
+            e.ps = e.pending.get();
+            return 1;
+        } catch (const std::exception& ex) {
+            return error = e.error = ex.what(), -1;
+        }
+    }
+    void drawEffect(const std::string& id, const Uniforms& u) override {
+        auto it = effects_.find(id);
+        if (it != effects_.end() && it->second.ps) draw(it->second.ps.Get(), nullptr, u, u.fparams[3] < 0.999f);
+    }
     void drawTextured(TexId src, const Uniforms& u) override {
         // Blending reads the target back; skip it for opaque draws (bandwidth matters on integrated GPUs).
         draw(psTextured_.Get(), textures_.at(src).srv.Get(), u, u.fparams[3] < 0.999f || (u.iparams[3] & 2u));
@@ -1054,6 +1084,12 @@ private:
 
     ComPtr<ID3D11VertexShader> vs_;
     ComPtr<ID3D11PixelShader> psPattern_, psTextured_, psUyvy_, psUnpack_;
+    struct EffectShader {
+        ComPtr<ID3D11PixelShader> ps;
+        std::string error;
+        std::future<ComPtr<ID3D11PixelShader>> pending;
+    };
+    std::map<std::string, EffectShader> effects_;
     ComPtr<ID3D11Buffer> cbuffer_;
     ComPtr<ID3D11SamplerState> sampler_;
     ComPtr<ID3D11RasterizerState> raster_;

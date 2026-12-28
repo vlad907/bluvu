@@ -5,11 +5,14 @@
 #include <IOKit/IOKitLib.h>
 
 #include <chrono>
+#include <future>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
 
+#include "render/effects.hpp"
 #include "render/renderer.hpp"
 #include "render/shaders.hpp"
 
@@ -59,7 +62,10 @@ public:
         sampler_ = [device_ newSamplerStateWithDescriptor:sd];
     }
 
-    ~MetalRenderer() override { waitIdle(); }
+    ~MetalRenderer() override {
+        effects_.clear();  // waits for any still compiling (they use the device)
+        waitIdle();
+    }
 
     std::string backendName() const override { return "Metal"; }
     std::string deviceName() const override { return device_.name.UTF8String; }
@@ -170,6 +176,33 @@ public:
 
     void drawTestPattern(const Uniforms& u) override { draw(patternPso_, nil, u); }
 
+    int effectState(const std::string& id, std::string& error) override {
+        EffectShader& e = effects_[id];
+        if (e.pso) return 1;
+        if (!e.error.empty()) return error = e.error, -1;
+        if (!e.pending.valid()) {
+            const effects::Effect* fx = effects::find(id);
+            if (!fx) return error = e.error = "there's no animated background called '" + id + "'", -1;
+            e.pending = std::async(std::launch::async, [this, code = std::string(fx->code)] {
+                std::string src = std::string(shaders::kMetalPrelude) + effects::kUniforms + effects::kCommon + code + effects::kMetalEntry;
+                NSError* err = nil;
+                id<MTLLibrary> lib = [device_ newLibraryWithSource:[NSString stringWithUTF8String:src.c_str()] options:[MTLCompileOptions new] error:&err];
+                if (!lib) throw std::runtime_error(std::string("Metal shader compile failed: ") + err.localizedDescription.UTF8String);
+                return makePipeline(lib, @"ps_effect", true);
+            });
+        }
+        if (e.pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return 0;
+        try {
+            e.pso = e.pending.get();
+            return 1;
+        } catch (const std::exception& ex) {
+            return error = e.error = ex.what(), -1;
+        }
+    }
+    void drawEffect(const std::string& id, const Uniforms& u) override {
+        auto it = effects_.find(id);
+        if (it != effects_.end() && it->second.pso) draw(it->second.pso, nil, u);
+    }
     void drawTextured(TexId src, const Uniforms& u) override {
         // Blending reads the target back; skip it for opaque draws (bandwidth matters on integrated GPUs).
         draw(u.fparams[3] < 0.999f || (u.iparams[3] & 2u) ? texturedBlendPso_ : texturedPso_, textures_.at(src), u);
@@ -280,6 +313,12 @@ private:
     id<MTLDevice> device_;
     id<MTLCommandQueue> queue_;
     id<MTLRenderPipelineState> patternPso_, texturedPso_, texturedBlendPso_, uyvyPso_, unpackPso_;
+    struct EffectShader {
+        id<MTLRenderPipelineState> pso = nil;
+        std::string error;
+        std::future<id<MTLRenderPipelineState>> pending;
+    };
+    std::map<std::string, EffectShader> effects_;
     id<MTLSamplerState> sampler_;
     dispatch_semaphore_t inflight_;
 

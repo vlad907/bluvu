@@ -5,6 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <set>
+#include <stdexcept>
+
+#include "render/effects.hpp"
 
 using nlohmann::json;
 
@@ -49,6 +52,7 @@ const char* toString(SourceType t) {
         case SourceType::Image: return "image";
         case SourceType::Video: return "video";
         case SourceType::Capture: return "capture";
+        case SourceType::Effect: return "effect";
         default: return "test_pattern";
     }
 }
@@ -67,6 +71,7 @@ static SourceType sourceTypeFrom(const std::string& s) {
     if (s == "image") return SourceType::Image;
     if (s == "video") return SourceType::Video;
     if (s == "capture") return SourceType::Capture;
+    if (s == "effect") return SourceType::Effect;
     return SourceType::TestPattern;
 }
 
@@ -100,6 +105,61 @@ void from_json(const json& j, Rect& r) {
     r.h = j.value("h", r.h);
 }
 
+// "#rrggbb" (or "rrggbb") to 0..1 per channel.
+static std::array<float, 3> colourFrom(const json& j) {
+    if (j.is_array()) return j.get<std::array<float, 3>>();
+    std::string s = j.get<std::string>();
+    if (!s.empty() && s[0] == '#') s.erase(0, 1);
+    if (s.size() != 6 || s.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos) throw std::invalid_argument("a colour is \"#rrggbb\"");
+    unsigned v = static_cast<unsigned>(std::stoul(s, nullptr, 16));
+    return {float(v >> 16) / 255.f, float((v >> 8) & 255u) / 255.f, float(v & 255u) / 255.f};
+}
+
+void to_json(json& j, const EffectLook& e) {
+    json colors = json::array();
+    for (auto& c : e.colors) {
+        char hex[8];
+        auto part = [](float x) { return static_cast<unsigned>(std::lround(std::clamp(x, 0.f, 1.f) * 255.f)); };
+        std::snprintf(hex, sizeof hex, "#%02x%02x%02x", part(c[0]), part(c[1]), part(c[2]));
+        colors.push_back(hex);
+    }
+    j = json{{"id", e.id}, {"colors", colors}, {"speed", e.speed}, {"brightness", e.brightness}, {"cycle", e.cycle}, {"everyMinutes", e.everyMinutes}};
+}
+
+void from_json(const json& j, EffectLook& e) {
+    if (j.is_string()) {
+        e = {};
+        e.id = j.get<std::string>();
+        return;
+    }
+    e.id = j.value("id", e.id);
+    if (j.contains("colors")) {
+        e.colors.clear();
+        for (auto& c : j.at("colors")) e.colors.push_back(colourFrom(c));
+    }
+    e.speed = j.value("speed", e.speed);
+    e.brightness = j.value("brightness", e.brightness);
+    e.cycle = j.value("cycle", e.cycle);
+    e.everyMinutes = j.value("everyMinutes", e.everyMinutes);
+}
+
+// Settings into range; effects this version doesn't have are dropped from the turn-taking.
+static void normalize(EffectLook& e) {
+    auto within = [](float v, float lo, float hi, float otherwise) { return v == v ? std::clamp(v, lo, hi) : otherwise; };
+    e.speed = within(e.speed, 0.1f, 4.f, 1.f);
+    e.brightness = within(e.brightness, 0.1f, 1.5f, 1.f);
+    e.everyMinutes = within(e.everyMinutes, 0.2f, 240.f, 5.f);
+    if (e.colors.size() != 3) e.colors.clear();
+    for (auto& c : e.colors)
+        for (float& v : c) v = within(v, 0.f, 1.f, 0.f);
+    std::vector<std::string> cycle;
+    for (auto& id : e.cycle)
+        if (effects::find(id) && std::find(cycle.begin(), cycle.end(), id) == cycle.end()) cycle.push_back(id);
+    if (cycle.size() < 2) cycle.clear();
+    if (!cycle.empty() && std::find(cycle.begin(), cycle.end(), e.id) == cycle.end()) e.id = cycle.front();
+    e.cycle = cycle;
+}
+
 void to_json(json& j, const SourceConfig& s) {
     j = json{{"id", s.id},       {"name", s.name},       {"type", toString(s.type)}, {"rect", s.rect},
              {"crop", s.crop},   {"opacity", s.opacity}, {"enabled", s.enabled}};
@@ -108,6 +168,7 @@ void to_json(json& j, const SourceConfig& s) {
     if (s.type == SourceType::TestPattern) j["animated"] = s.animated;
     if (s.type == SourceType::Image) j["image"] = s.image;
     if (s.type == SourceType::Capture) j["device"] = s.device;
+    if (s.type == SourceType::Effect) j["effect"] = s.effect;
     if (s.type == SourceType::Video) {
         j["video"] = s.video;
         if (!s.playlist.empty()) j["playlist"] = s.playlist;
@@ -131,6 +192,7 @@ void from_json(const json& j, SourceConfig& s) {
     s.playlist = j.value("playlist", s.playlist);
     s.slot = j.value("slot", s.slot);
     s.device = j.value("device", s.device);
+    if (j.contains("effect")) from_json(j.at("effect"), s.effect);
     s.loop = j.value("loop", s.loop);
     s.playing = j.value("playing", s.playing);
     if (j.contains("rect")) s.rect = j.at("rect").get<Rect>();
@@ -438,6 +500,10 @@ std::vector<std::string> normalize(Layout& l) {
         if (!(s.opacity >= 0.f)) s.opacity = 0.f;  // also catches NaN
         s.opacity = std::min(s.opacity, 1.f);
         if (s.type == SourceType::Ndi && s.ndiName.empty()) problems.push_back("source '" + s.id + "' has no ndiName");
+        if (s.type == SourceType::Effect) {
+            normalize(s.effect);
+            if (!effects::find(s.effect.id)) problems.push_back("source '" + s.id + "': there's no animated background called '" + s.effect.id + "'");
+        }
     }
 
     ids.clear();
@@ -966,6 +1032,7 @@ SlotContent contentOf(const SourceConfig& s) {
     if (s.type == SourceType::Ndi) c.ndiName = s.ndiName;
     else if (s.type == SourceType::Video && !s.playlist.empty()) c.playlist = s.playlist;
     else if (s.type == SourceType::Video) c.video = s.video;
+    else if (s.type == SourceType::Effect) c.effect = s.effect;
     return c;
 }
 
@@ -976,6 +1043,11 @@ static SourceConfig sourceFor(const SlotContent& c) {
         s.type = SourceType::Ndi;
         s.ndiName = c.ndiName;
         s.name = c.ndiName;
+    } else if (!c.effect.id.empty()) {
+        s.type = SourceType::Effect;
+        s.effect = c.effect;
+        const effects::Effect* fx = effects::find(c.effect.id);
+        s.name = c.effect.cycle.size() > 1 ? "Animated backgrounds" : fx ? fx->name : c.effect.id;
     } else {
         s.type = SourceType::Video;
         s.playlist = c.playlist;
@@ -1085,7 +1157,7 @@ bool setBackground(Layout& l, bool on, const SlotContent* content, std::string& 
     }
     if (it == l.sources.end()) {
         if (!on) return true;  // nothing to switch off
-        return error = "no background chosen yet: send ndiName, playlist or video", false;
+        return error = "no background chosen yet: send ndiName, playlist, video or effect", false;
     }
     it->rect = {0, 0, l.canvas.width, l.canvas.height};
     it->enabled = on;
